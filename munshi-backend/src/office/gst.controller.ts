@@ -1,0 +1,288 @@
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, PreconditionFailedException, Post, Put, Query, Res } from '@nestjs/common';
+import { Prisma, User } from '@prisma/client';
+import type { Response } from 'express';
+import { z } from 'zod';
+import { stateCode } from '../common/gst.js';
+import { n, r2, sum } from '../common/num.js';
+import { indianDate, istEnd, istMonth, istStart, istDate, thisMonth } from '../common/time.js';
+import { Feature, Me, MeParam, Roles, Zod } from '../core/http.js';
+import { PrismaService } from '../core/prisma.service.js';
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const period = (m: string) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+/** B2C invoices to other states above this are listed one by one (B2CL) since August 2024 */
+const B2CL_LIMIT = 100000;
+type Inv = Prisma.InvoiceGetPayload<{ include: { items: true; party: true } }>;
+type Note = Prisma.CreditNoteGetPayload<{ include: { invoice: true } }>;
+
+const UQC: Record<string, string> = { PCS: 'PCS', KG: 'KGS', G: 'GMS', GM: 'GMS', LTR: 'LTR', L: 'LTR', ML: 'MLT', MTR: 'MTR', M: 'MTR', BOX: 'BOX', PKT: 'PAC', PACK: 'PAC', DOZEN: 'DOZ', DOZ: 'DOZ', SET: 'SET', PAIR: 'PRS', BAG: 'BAG', BTL: 'BTL', BOTTLE: 'BTL', TON: 'TON', QTL: 'QTL', ROLL: 'ROL', UNIT: 'UNT' };
+export const uqc = (u: string) => UQC[u.toUpperCase()] ?? 'OTH';
+
+@Controller('gst-return')
+export class GstController {
+  constructor(private db: PrismaService) {}
+
+  private month(q?: string) {
+    if (q && !/^\d{4}-(0[1-9]|1[0-2])$/.test(q)) throw new BadRequestException('Mahina galat hai');
+    return q || thisMonth();
+  }
+  private async load(shopId: string, m: string): Promise<[Inv[], Note[]]> {
+    const [gte, lt] = istMonth(m), date = { gte, lt };
+    return Promise.all([
+      this.db.invoice.findMany({ where: { adminId: shopId, date }, include: { items: true, party: true }, orderBy: [{ date: 'asc' }, { invoiceNumber: 'asc' }] }),
+      this.db.creditNote.findMany({ where: { adminId: shopId, date }, include: { invoice: true }, orderBy: { date: 'asc' } }),
+    ]);
+  }
+  private hsn(invoices: Inv[], notes: Note[] = []) {
+    const by = new Map<string, any>();
+    const add = (i: any, sign: number) => {
+      const key = `${i.hsnCode || ''}|${n(i.gstRate)}|${uqc(i.unit)}`;
+      const h = by.get(key) ?? { hsn: i.hsnCode || 'NA', description: i.name, gstRate: n(i.gstRate), uqc: uqc(i.unit), quantity: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
+      h.quantity += sign * n(i.quantity); h.taxable += sign * n(i.taxableAmt); h.cgst += sign * n(i.cgstAmt); h.sgst += sign * n(i.sgstAmt); h.igst += sign * n(i.igstAmt);
+      by.set(key, h);
+    };
+    invoices.forEach(v => v.items.forEach(i => add(i, 1)));
+    notes.forEach(c => (c.items as any[]).forEach(i => add(i, -1)));
+    return [...by.values()].map(h => ({ ...h, quantity: r2(h.quantity), taxable: r2(h.taxable), cgst: r2(h.cgst), sgst: r2(h.sgst), igst: r2(h.igst) })).sort((a, b) => a.hsn.localeCompare(b.hsn));
+  }
+  private row(i: Inv, invoiceType: string) {
+    return {
+      invoiceNumber: i.invoiceNumber, invoiceDate: indianDate(i.date), invoiceType, partyName: i.partyFirmName || i.partyName, gstin: i.partyGstin, placeOfSupply: i.partyState, isInterState: i.isInterState,
+      taxableValue: i.totalTaxable, cgst: i.totalCgst, sgst: i.totalSgst, igst: i.totalIgst, grandTotal: i.grandTotal, hsnSummary: this.hsn([i]),
+    };
+  }
+  /** Sales minus credit notes */
+  private totals(inv: Inv[], cn: Note[]) {
+    const t = (f: 'totalTaxable' | 'totalCgst' | 'totalSgst' | 'totalIgst' | 'grandTotal', g: 'taxable' | 'cgst' | 'sgst' | 'igst' | 'total') => r2(sum(inv, i => i[f]) - sum(cn, c => c[g]));
+    return { taxable: t('totalTaxable', 'taxable'), cgst: t('totalCgst', 'cgst'), sgst: t('totalSgst', 'sgst'), igst: t('totalIgst', 'igst'), total: t('grandTotal', 'total') };
+  }
+  private needGstin(s: User) { if (!s.gstin) throw new PreconditionFailedException('Pehle Settings me apna GSTIN daalein'); }
+
+  @Get('filing-config') @Roles('ADMIN')
+  config(@MeParam() me: Me) { return { gstin: me.shop.gstin, hasApiKey: false }; }   // direct filing needs a GSP contract; the JSON below is uploaded on the GST portal
+  @Post('file-gstr1') @Roles('ADMIN')
+  file() { throw new BadRequestException('Seedha filing ke liye GSP ka account chahiye. GSTR-1 JSON download karke gst.gov.in par upload karein.'); }
+
+  @Get('gstr1') @Roles('ADMIN')
+  async gstr1(@MeParam() me: Me, @Query('month') q?: string) {
+    this.needGstin(me.shop);
+    const m = this.month(q), [inv, cn] = await this.load(me.shopId, m);
+    const b2b = inv.filter(i => i.partyGstin);
+    const b2cl = inv.filter(i => !i.partyGstin && i.isInterState && n(i.grandTotal) > B2CL_LIMIT);
+    const b2cs = inv.filter(i => !i.partyGstin && !b2cl.includes(i));
+    return {
+      firmName: me.shop.firmName, gstin: me.shop.gstin, month: m, period: period(m), generatedAt: new Date(), invoiceCount: inv.length, totals: this.totals(inv, cn),
+      b2b: b2b.map(i => this.row(i, 'B2B')), b2cl: b2cl.map(i => this.row(i, 'B2C')), b2cs: b2cs.map(i => this.row(i, 'B2CS')),
+      creditNotes: cn.map(c => ({ number: c.number, date: indianDate(c.date), invoiceNumber: c.invoice.invoiceNumber, partyName: c.invoice.partyFirmName || c.invoice.partyName, gstin: c.invoice.partyGstin, taxable: c.taxable, cgst: c.cgst, sgst: c.sgst, igst: c.igst, total: c.total })),
+      hsnSummary: this.hsn(inv, cn),
+    };
+  }
+
+  @Get('gstr3b') @Roles('ADMIN')
+  async gstr3b(@MeParam() me: Me, @Query('month') q?: string) {
+    this.needGstin(me.shop);
+    const m = this.month(q), [inv, cn] = await this.load(me.shopId, m), t = this.totals(inv, cn), [gte, lt] = istMonth(m);
+    const [buy, dn] = await Promise.all([
+      this.db.purchase.aggregate({ where: { adminId: me.shopId, date: { gte, lt }, supplier: { gstin: { not: null } } }, _sum: { taxableAmount: true, cgst: true, sgst: true, igst: true } }),
+      this.db.debitNote.aggregate({ where: { adminId: me.shopId, date: { gte, lt }, supplier: { gstin: { not: null } } }, _sum: { taxable: true, cgst: true, sgst: true, igst: true } }),
+    ]);
+    const part = (f: (i: { partyGstin: string | null; isInterState: boolean }) => boolean) => r2(sum(inv.filter(f), i => i.totalTaxable) - sum(cn.filter(c => f(c.invoice)), c => c.taxable));
+    const itc = { taxable: r2(n(buy._sum.taxableAmount) - n(dn._sum.taxable)), cgst: r2(n(buy._sum.cgst) - n(dn._sum.cgst)), sgst: r2(n(buy._sum.sgst) - n(dn._sum.sgst)), igst: r2(n(buy._sum.igst) - n(dn._sum.igst)) };
+    return {
+      firmName: me.shop.firmName, gstin: me.shop.gstin, period: period(m), invoiceCount: inv.length, totalSales: t.total, totalTaxable: t.taxable, totalCgst: t.cgst, totalSgst: t.sgst, totalIgst: t.igst, totalTax: r2(t.cgst + t.sgst + t.igst),
+      b2bTaxable: part(i => !!i.partyGstin), b2cTaxable: part(i => !i.partyGstin), intraStateTaxable: part(i => !i.isInterState), interStateTaxable: part(i => i.isInterState), itc: { ...itc, total: r2(itc.cgst + itc.sgst + itc.igst) },
+    };
+  }
+
+  @Get('quarterly') @Roles('ADMIN')
+  async quarterly(@MeParam() me: Me, @Query('year') y: string, @Query('quarter') quarter: string) {
+    const year = Number(y) || Number(istDate().slice(0, 4)), k = Math.min(Math.max(Number(String(quarter).replace(/\D/g, '')) || 1, 1), 4);
+    const first = 3 + (k - 1) * 3;   // Q1 = April
+    const months = await Promise.all([0, 1, 2].map(async d => {
+      const x = new Date(Date.UTC(year, first + d, 1)), m = x.toISOString().slice(0, 7), [inv, cn] = await this.load(me.shopId, m), t = this.totals(inv, cn);
+      return { month: m, period: period(m), invoiceCount: inv.length, totalSales: t.total, totalTaxable: t.taxable, totalCgst: t.cgst, totalSgst: t.sgst, totalIgst: t.igst, totalTax: r2(t.cgst + t.sgst + t.igst) };
+    }));
+    return { quarterLabel: `Q${k} FY ${year}-${String(year + 1).slice(2)} (${months[0].period} - ${months[2].period})`, months, totals: { sales: r2(sum(months, m => m.totalSales)), taxable: r2(sum(months, m => m.totalTaxable)), tax: r2(sum(months, m => m.totalTax)), invoices: sum(months, m => m.invoiceCount) } };
+  }
+
+  @Get('superadmin/all') @Roles('SUPERADMIN')
+  async platform(@Query('month') q?: string) {
+    const m = this.month(q), [gte, lt] = istMonth(m);
+    const [shops, inv, cn] = await Promise.all([
+      this.db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true, firmName: true, gstin: true, mobile: true } }),
+      this.db.invoice.groupBy({ by: ['adminId'], where: { date: { gte, lt } }, _count: true, _sum: { totalTaxable: true, totalCgst: true, totalSgst: true, totalIgst: true, grandTotal: true } }),
+      this.db.creditNote.groupBy({ by: ['adminId'], where: { date: { gte, lt } }, _sum: { taxable: true, cgst: true, sgst: true, igst: true, total: true } }),
+    ]);
+    const adminSummaries = shops.map(s => {
+      const i = inv.find(x => x.adminId === s.id), c = cn.find(x => x.adminId === s.id)?._sum;
+      const v = (a: any, b: any) => r2(n(a) - n(b)), cgst = v(i?._sum.totalCgst, c?.cgst), sgst = v(i?._sum.totalSgst, c?.sgst), igst = v(i?._sum.totalIgst, c?.igst);
+      return { adminId: s.id, firmName: s.firmName, gstin: s.gstin || 'Unregistered', mobile: s.mobile, invoiceCount: i?._count ?? 0, totalSales: v(i?._sum.grandTotal, c?.total), totalTaxable: v(i?._sum.totalTaxable, c?.taxable), totalCgst: cgst, totalSgst: sgst, totalIgst: igst, totalTax: r2(cgst + sgst + igst) };
+    });
+    const t = (k: keyof (typeof adminSummaries)[0]) => r2(sum(adminSummaries, a => a[k]));
+    return { month: m, period: period(m), adminCount: shops.length, adminsWithData: adminSummaries.filter(a => a.invoiceCount).length, adminSummaries, platformTotals: { sales: t('totalSales'), taxable: t('totalTaxable'), tax: t('totalTax'), cgst: t('totalCgst'), sgst: t('totalSgst'), igst: t('totalIgst'), invoices: t('invoiceCount') } };
+  }
+
+  @Get('download-csv') @Roles('ADMIN')
+  async csv(@MeParam() me: Me, @Query('month') q: string, @Res() res: Response) {
+    const m = this.month(q), [inv, cn] = await this.load(me.shopId, m);
+    const head = ['Type', 'Number', 'Date', 'Against', 'Party', 'GSTIN', 'Place of Supply', 'HSN', 'GST %', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total'];
+    const line = (type: string, no: string, d: Date, against: string, v: any, i: any) => [type, no, indianDate(d), against, v.partyFirmName || v.partyName, v.partyGstin || '', v.partyState || '', i.hsnCode || '', n(i.gstRate), n(i.taxableAmt), n(i.cgstAmt), n(i.sgstAmt), n(i.igstAmt), n(i.total)];
+    const rows = [head, ...inv.flatMap(v => v.items.map(i => line(v.partyGstin ? 'B2B' : 'B2C', v.invoiceNumber, v.date, '', v, i))), ...cn.flatMap(c => (c.items as any[]).map(i => line('Credit Note', c.number, c.date, c.invoice.invoiceNumber, c.invoice, i)))];
+    // A name starting with = + - @ would run as a formula in Excel
+    const cell = (v: unknown) => { const s = String(v ?? ''); return `"${(typeof v === 'string' && /^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`; };
+    res.type('text/csv').attachment(`GSTR1_${m}.csv`).send('\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'));
+  }
+
+  /** GSTR-1 in the layout of the GST offline tool, to upload at gst.gov.in > Returns > GSTR-1 > Prepare offline */
+  @Get('gstr1-json') @Roles('ADMIN')
+  async portalJson(@MeParam() me: Me, @Query('month') q: string, @Res() res: Response) {
+    this.needGstin(me.shop);
+    const m = this.month(q), [inv, cn] = await this.load(me.shopId, m), dt = (d: Date) => indianDate(d).replace(/\//g, '-');
+    const byRate = (items: any[], inter: boolean) => {
+      const g = new Map<number, any>();
+      for (const i of items) { const x = g.get(n(i.gstRate)) ?? { txval: 0, iamt: 0, camt: 0, samt: 0 }; x.txval += n(i.taxableAmt); x.iamt += n(i.igstAmt); x.camt += n(i.cgstAmt); x.samt += n(i.sgstAmt); g.set(n(i.gstRate), x); }
+      return [...g].map(([rt, x], k) => ({ num: k + 1, itm_det: { rt, txval: r2(x.txval), ...(inter ? { iamt: r2(x.iamt) } : { camt: r2(x.camt), samt: r2(x.samt) }), csamt: 0 } }));
+    };
+    const pos = (s: string | null) => stateCode(s) || stateCode(me.shop.state);
+    const group = <T,>(rows: T[], key: (r: T) => string) => { const g = new Map<string, T[]>(); rows.forEach(r => g.set(key(r), [...(g.get(key(r)) ?? []), r])); return [...g]; };
+    const big = (i: { partyGstin: string | null; isInterState: boolean; grandTotal: unknown }) => !i.partyGstin && i.isInterState && n(i.grandTotal) > B2CL_LIMIT;
+    const small = new Map<string, any>();
+    const addSmall = (v: any, items: any[], sign: number) => items.forEach(i => {
+      const k = `${pos(v.partyState)}|${n(i.gstRate)}`, x = small.get(k) ?? { sply_ty: v.isInterState ? 'INTER' : 'INTRA', pos: pos(v.partyState), typ: 'OE', rt: n(i.gstRate), txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+      x.txval += sign * n(i.taxableAmt); x.iamt += sign * n(i.igstAmt); x.camt += sign * n(i.cgstAmt); x.samt += sign * n(i.sgstAmt); small.set(k, x);
+    });
+    inv.filter(i => !i.partyGstin && !big(i)).forEach(i => addSmall(i, i.items, 1));
+    cn.filter(c => !c.invoice.partyGstin && !big(c.invoice)).forEach(c => addSmall(c.invoice, c.items as any[], -1));
+    const hsnRow = (h: any, k: number) => ({ num: k + 1, hsn_sc: h.hsn, desc: String(h.description).slice(0, 30), uqc: h.uqc, qty: h.quantity, rt: h.gstRate, txval: h.taxable, iamt: h.igst, camt: h.cgst, samt: h.sgst, csamt: 0 });
+    const docs = (rows: { no: string }[], num: number, name: string) => rows.length ? [{ doc_num: num, doc_typ: name, docs: [{ num: 1, from: rows[0].no, to: rows[rows.length - 1].no, totnum: rows.length, cancel: 0, net_issue: rows.length }] }] : [];
+    const sorted = (a: string[]) => a.sort().map(no => ({ no }));
+    const out = {
+      gstin: me.shop.gstin, fp: `${m.slice(5)}${m.slice(0, 4)}`, version: 'GST3.2.2', hash: 'hash',
+      b2b: group(inv.filter(i => i.partyGstin), i => i.partyGstin!).map(([ctin, rows]) => ({ ctin, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), pos: pos(i.partyState), rchrg: 'N', inv_typ: 'R', itms: byRate(i.items, i.isInterState) })) })),
+      b2cl: group(inv.filter(big), i => pos(i.partyState)).map(([p, rows]) => ({ pos: p, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), itms: byRate(i.items, true) })) })),
+      b2cs: [...small.values()].map(x => ({ ...x, txval: r2(x.txval), iamt: r2(x.iamt), camt: r2(x.camt), samt: r2(x.samt) })),
+      cdnr: group(cn.filter(c => c.invoice.partyGstin), c => c.invoice.partyGstin!).map(([ctin, rows]) => ({ ctin, nt: rows.map(c => ({ ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), rchrg: 'N', inv_typ: 'R', itms: byRate(c.items as any[], c.invoice.isInterState) })) })),
+      cdnur: cn.filter(c => big(c.invoice)).map(c => ({ typ: 'B2CL', ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), itms: byRate(c.items as any[], true) })),
+      hsn: { hsn_b2b: this.hsn(inv.filter(i => i.partyGstin), cn.filter(c => c.invoice.partyGstin)).map(hsnRow), hsn_b2c: this.hsn(inv.filter(i => !i.partyGstin), cn.filter(c => !c.invoice.partyGstin)).map(hsnRow) },
+      doc_issue: { doc_det: [...docs(sorted(inv.map(i => i.invoiceNumber)), 1, 'Invoices for outward supply'), ...docs(sorted(cn.map(c => c.number)), 5, 'Credit Note')] },
+    };
+    res.type('application/json').attachment(`GSTR1_${me.shop.gstin}_${m}.json`).send(JSON.stringify(out, null, 1));
+  }
+
+  // ── E-invoice and e-way bill ──
+  private async invoice(me: Me, id: string) {
+    const i = await this.db.invoice.findFirst({ where: { id, adminId: me.shopId }, include: { items: true, party: true } });
+    if (!i) throw new NotFoundException('Bill nahi mila');
+    return i;
+  }
+  @Get('invoice-status/:id') @Roles('ADMIN') @Feature('canUseEInvoice')
+  async status(@MeParam() me: Me, @Param('id') id: string) {
+    const i = await this.invoice(me, id);
+    return {
+      isEligible: { eInvoice: !!i.partyGstin && !!me.shop.gstin, eWayBill: n(i.grandTotal) > 50000 }, invoice: { id: i.id, invoiceNumber: i.invoiceNumber, date: i.date, grandTotal: i.grandTotal }, missing: this.missing(me.shop, i),
+      eInvoice: i.irn ? { irn: i.irn, ackNo: i.ackNo, ackDate: i.ackDate } : null, eWayBill: i.eWayBillNo ? { no: i.eWayBillNo, expiry: i.eWayBillExpiry } : null,
+    };
+  }
+  private pin = (a?: string | null) => Number(a?.match(/\b[1-9]\d{5}\b/)?.[0] ?? 0);
+  /** What the portal would reject, said before the upload */
+  private missing(s: User, i: Inv) {
+    const out: string[] = [];
+    if (!s.gstin) out.push('Dukaan ka GSTIN');
+    if (!s.address || !this.pin(s.address)) out.push('Dukaan ka pata, 6 digit PIN ke saath (Settings)');
+    if (!i.partyAddress || !this.pin(i.partyAddress)) out.push('Customer ka pata, 6 digit PIN ke saath');
+    i.items.filter(x => !/^\d{4,8}$/.test(x.hsnCode || '')).forEach(x => out.push(`${x.name}: HSN code`));
+    return out;
+  }
+  private party(gstin: string | null, name: string, address: string | null, state: string | null, extra: object = {}) {
+    const pin = this.pin(address), code = gstin?.slice(0, 2) || stateCode(state);
+    const line = (address || '').replace(String(pin || ''), '').replace(/[\s,-]+$/, '').trim();
+    return { Gstin: gstin || 'URP', LglNm: name.slice(0, 100), Addr1: (line || state || '').slice(0, 100).padEnd(1), Loc: (line.split(',').pop()?.trim() || state || '').slice(0, 50), Pin: pin, Stcd: code, ...extra };
+  }
+
+  /** NIC schema 1.1: uploaded on the e-invoice portal, which answers with the IRN */
+  @Post('e-invoice/:id') @Roles('ADMIN') @Feature('canUseEInvoice')
+  async eInvoice(@MeParam() me: Me, @Param('id') id: string) {
+    const i = await this.invoice(me, id), s = me.shop;
+    if (!s.gstin) throw new PreconditionFailedException('Pehle Settings me apna GSTIN daalein');
+    if (!i.partyGstin) throw new BadRequestException('E-invoice sirf GSTIN wale customer (B2B) ke liye hota hai');
+    const missing = this.missing(s, i);
+    const json = [{
+      Version: '1.1', TranDtls: { TaxSch: 'GST', SupTyp: 'B2B', RegRev: 'N', IgstOnIntra: 'N' }, DocDtls: { Typ: 'INV', No: i.invoiceNumber, Dt: indianDate(i.date) },
+      SellerDtls: this.party(s.gstin, s.firmName || s.name || '', s.address, s.state, { Ph: s.mobile }),
+      BuyerDtls: this.party(i.partyGstin, i.partyFirmName || i.partyName, i.partyAddress, i.partyState, { Pos: stateCode(i.partyState) || i.partyGstin.slice(0, 2) }),
+      ItemList: i.items.map((x, k) => {
+        const gross = r2(n(x.rate) * n(x.quantity));
+        return {
+          SlNo: String(k + 1), PrdDesc: x.name.slice(0, 300), IsServc: x.hsnCode?.startsWith('99') ? 'Y' : 'N', HsnCd: x.hsnCode, Qty: n(x.quantity), Unit: uqc(x.unit), UnitPrice: n(x.rate), TotAmt: gross, Discount: r2(gross - n(x.taxableAmt)), AssAmt: n(x.taxableAmt),
+          GstRt: n(x.gstRate), IgstAmt: n(x.igstAmt), CgstAmt: n(x.cgstAmt), SgstAmt: n(x.sgstAmt), TotItemVal: n(x.total),
+        };
+      }),
+      ValDtls: { AssVal: n(i.totalTaxable), CgstVal: n(i.totalCgst), SgstVal: n(i.totalSgst), IgstVal: n(i.totalIgst), RndOffAmt: n(i.roundOff), TotInvVal: n(i.grandTotal) },
+    }];
+    return { success: false, missing, json, fileName: `einvoice-${i.invoiceNumber}.json`, message: missing.length ? `Ye jaankari baaki hai: ${missing.join(', ')}` : 'JSON taiyaar hai. einvoice1.gst.gov.in par upload karke IRN yahan daalein.' };
+  }
+  @Put('e-invoice/:id') @Roles('ADMIN') @Feature('canUseEInvoice')
+  async saveIrn(@MeParam() me: Me, @Param('id') id: string, @Body(new Zod(z.object({ irn: z.string().trim().regex(/^[0-9a-fA-F]{64}$/, 'IRN 64 akshar ka hota hai'), ackNo: z.string().trim().min(5).max(30), ackDate: z.string().trim().max(30), signedQr: z.string().max(5000).optional() }))) b: any) {
+    await this.invoice(me, id); await this.db.invoice.update({ where: { id }, data: b }); return { success: true, message: 'IRN save ho gaya' };
+  }
+
+  @Post('e-way-bill/:id') @Roles('ADMIN') @Feature('canUseEInvoice')
+  async eWay(@MeParam() me: Me, @Param('id') id: string, @Body(new Zod(z.object({ transMode: z.coerce.string().default('1'), transDistance: z.coerce.number().int().min(0).max(4000).default(0), transporterName: z.string().max(100).optional(), transporterId: z.string().max(15).optional(), vehicleNo: z.string().max(20).optional(), vehicleType: z.string().max(1).default('R'), transDocNo: z.string().max(15).optional(), transDocDate: z.string().max(12).optional() }))) t: any) {
+    const i = await this.invoice(me, id), s = me.shop, from = stateCode(s.state), to = stateCode(i.partyState) || from;
+    const vehicleNo = (t.vehicleNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (t.transMode === '1' && !vehicleNo && !t.transporterId) throw new BadRequestException('Gaadi number ya transporter ID daalein');
+    const missing = this.missing(s, i).filter(x => !x.startsWith('Dukaan ka GSTIN'));
+    const json = {
+      version: '1.0.0621',
+      billLists: [{
+        userGstin: s.gstin || 'URP', supplyType: 'O', subSupplyType: 1, docType: 'INV', docNo: i.invoiceNumber, docDate: indianDate(i.date), transType: 1,
+        fromGstin: s.gstin || 'URP', fromTrdName: s.firmName || '', fromAddr1: s.address || '', fromAddr2: '', fromPlace: s.state || '', fromPincode: this.pin(s.address), fromStateCode: Number(from), actualFromStateCode: Number(from),
+        toGstin: i.partyGstin || 'URP', toTrdName: i.partyFirmName || i.partyName, toAddr1: i.partyAddress || '', toAddr2: '', toPlace: i.partyState || '', toPincode: this.pin(i.partyAddress), toStateCode: Number(to), actualToStateCode: Number(to),
+        totalValue: n(i.totalTaxable), cgstValue: n(i.totalCgst), sgstValue: n(i.totalSgst), igstValue: n(i.totalIgst), cessValue: 0, TotNonAdvolVal: 0, OthValue: n(i.roundOff), totInvValue: n(i.grandTotal),
+        transMode: Number(t.transMode), transDistance: t.transDistance, transporterName: t.transporterName || '', transporterId: t.transporterId || '', transDocNo: t.transDocNo || '', transDocDate: t.transDocDate ? t.transDocDate.split('-').reverse().join('/') : '', vehicleNo, vehicleType: t.vehicleType,
+        mainHsnCode: Number(i.items[0]?.hsnCode) || 0,
+        itemList: i.items.map((x, k) => ({ itemNo: k + 1, productName: x.name, productDesc: x.name, hsnCode: Number(x.hsnCode) || 0, quantity: n(x.quantity), qtyUnit: uqc(x.unit), taxableAmount: n(x.taxableAmt), sgstRate: i.isInterState ? 0 : n(x.gstRate) / 2, cgstRate: i.isInterState ? 0 : n(x.gstRate) / 2, igstRate: i.isInterState ? n(x.gstRate) : 0, cessRate: 0, cessNonAdvol: 0 })),
+      }],
+    };
+    return { success: false, missing, json, fileName: `ewaybill-${i.invoiceNumber}.json`, message: missing.length ? `Ye jaankari baaki hai: ${missing.join(', ')}` : 'JSON taiyaar hai. ewaybillgst.gov.in > Bulk Generate me upload karke number yahan daalein.' };
+  }
+  @Put('e-way-bill/:id') @Roles('ADMIN') @Feature('canUseEInvoice')
+  async saveEway(@MeParam() me: Me, @Param('id') id: string, @Body(new Zod(z.object({ no: z.string().trim().regex(/^\d{12}$/, 'E-way bill number 12 digit ka hota hai'), expiry: z.string().max(30).optional() }))) b: { no: string; expiry?: string }) {
+    await this.invoice(me, id); await this.db.invoice.update({ where: { id }, data: { eWayBillNo: b.no, eWayBillExpiry: b.expiry } }); return { success: true, message: 'E-way bill number save ho gaya' };
+  }
+}
+
+const xml = (s: unknown) => String(s ?? '').replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+
+@Controller('tally')
+export class TallyController {
+  constructor(private db: PrismaService) {}
+  /** Vouchers for Tally: Gateway of Tally > Import > Vouchers */
+  @Get(':type') @Roles('ADMIN') @Feature('canUseTally')
+  async export(@MeParam() me: Me, @Param('type') type: string, @Query('from') from: string, @Query('to') to: string, @Res() res: Response) {
+    if (!['sales', 'purchases'].includes(type)) throw new NotFoundException('Export type galat hai');
+    const date = { gte: istStart(from || `${thisMonth()}-01`), lt: istEnd(to || istDate()) };
+    if (Number.isNaN(date.gte.getTime()) || Number.isNaN(date.lt.getTime())) throw new BadRequestException('Date galat hai');
+    const day = (d: Date) => istDate(d).replace(/-/g, '');
+    // In Tally a debit is negative with ISDEEMEDPOSITIVE = Yes
+    const entry = (ledger: string, debit: number) => Math.abs(debit) < 0.005 ? '' : `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xml(ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${debit > 0 ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${(-debit).toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>`;
+    const voucher = (kind: string, id: string, d: Date, no: string, party: string, entries: string) => `<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="${xml(id)}" VCHTYPE="${kind}" ACTION="Create"><DATE>${day(d)}</DATE><VOUCHERTYPENAME>${kind}</VOUCHERTYPENAME><VOUCHERNUMBER>${xml(no)}</VOUCHERNUMBER><REFERENCE>${xml(no)}</REFERENCE><PARTYLEDGERNAME>${xml(party)}</PARTYLEDGERNAME>${entries}</VOUCHER></TALLYMESSAGE>`;
+    let body: string[];
+    if (type === 'sales') {
+      const [inv, cn] = await Promise.all([this.db.invoice.findMany({ where: { adminId: me.shopId, date }, orderBy: { date: 'asc' } }), this.db.creditNote.findMany({ where: { adminId: me.shopId, date }, include: { invoice: true }, orderBy: { date: 'asc' } })]);
+      const name = (i: { partyFirmName: string | null; partyName: string }) => i.partyFirmName || i.partyName;
+      body = [
+        ...inv.map(i => voucher('Sales', i.id, i.date, i.invoiceNumber, name(i), entry(name(i), n(i.grandTotal)) + entry('Sales', -n(i.totalTaxable)) + entry('Output CGST', -n(i.totalCgst)) + entry('Output SGST', -n(i.totalSgst)) + entry('Output IGST', -n(i.totalIgst)) + entry('Round Off', -n(i.roundOff)))),
+        ...cn.map(c => voucher('Credit Note', c.id, c.date, c.number, name(c.invoice), entry(name(c.invoice), -n(c.total)) + entry('Sales', n(c.taxable)) + entry('Output CGST', n(c.cgst)) + entry('Output SGST', n(c.sgst)) + entry('Output IGST', n(c.igst)) + entry('Round Off', n(c.roundOff)))),
+      ];
+    } else {
+      const [buy, dn] = await Promise.all([this.db.purchase.findMany({ where: { adminId: me.shopId, date }, include: { supplier: true }, orderBy: { date: 'asc' } }), this.db.debitNote.findMany({ where: { adminId: me.shopId, date }, include: { supplier: true }, orderBy: { date: 'asc' } })]);
+      body = [
+        ...buy.map(p => voucher('Purchase', p.id, p.date, p.invoiceNumber, p.supplier.name, entry(p.supplier.name, -n(p.totalAmount)) + entry('Purchase', n(p.taxableAmount)) + entry('Input CGST', n(p.cgst)) + entry('Input SGST', n(p.sgst)) + entry('Input IGST', n(p.igst)))),
+        ...dn.map(d => voucher('Debit Note', d.id, d.date, d.number, d.supplier.name, entry(d.supplier.name, n(d.total)) + entry('Purchase', -n(d.taxable)) + entry('Input CGST', -n(d.cgst)) + entry('Input SGST', -n(d.sgst)) + entry('Input IGST', -n(d.igst)))),
+      ];
+    }
+    res.setHeader('X-Invoice-Count', body.length);
+    res.type('application/xml').attachment(`tally-${type}-${istDate(date.gte)}.xml`).send(`<?xml version="1.0" encoding="UTF-8"?>\n<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA>${body.join('\n')}</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`);
+  }
+}
