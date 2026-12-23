@@ -8,9 +8,10 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { placeName } from '../utils/places';
 import { toList } from '../utils/list';
 import { useLocation } from 'react-router-dom';
-import { GST_RATES, gstRateOptions, isOldGstRate, priceWithoutGst } from '../utils/gst';
+import { GST_RATES, gstRateOptions, isOldGstRate, priceWithoutGst, taxedOnMrp } from '../utils/gst';
 import { daysToExpiry, META_KEYS, readStockMeta } from '../utils/stockMeta';
 import * as XLSX from 'xlsx';
 import VariantMaker from '../components/VariantMaker';
@@ -98,11 +99,7 @@ const Inventory = () => {
       const res = await api.get('/products');
       const list = toList(res.data, 'products');
       setProducts(list);
-      const locs = [];
-      list.forEach(p => p.locations?.forEach(pl => {
-        if (pl.location && !locs.find(l => l.id === pl.location.id)) locs.push(pl.location);
-      }));
-      setAvailableLocations(locs);
+      setAvailableLocations(toList((await api.get('/locations')).data, 'locations'));
     } catch { toast.error('Failed to load products'); }
     finally { setIsLoading(false); }
   };
@@ -435,7 +432,7 @@ const Inventory = () => {
                       <div className="flex flex-wrap gap-1 mb-2">
                         {product.locations.map((loc, i) => (
                           <span key={i} className="inline-flex items-center gap-0.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[9px] font-bold px-1.5 py-0.5 rounded-full border border-indigo-100 dark:border-indigo-800/50 transition-colors">
-                            <MapPin size={7}/> {loc.location?.name}: {loc.quantity}
+                            <MapPin size={7}/> {placeName(loc, availableLocations)}: {loc.quantity}
                           </span>
                         ))}
                       </div>
@@ -500,7 +497,7 @@ const Inventory = () => {
                       <div className="flex flex-wrap gap-1">
                         {product.locations?.map((l,i) => (
                           <span key={i} className="text-[10px] bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded-full border border-indigo-100 dark:border-indigo-800/50 font-bold transition-colors">
-                            {l.location?.name}: {l.quantity}
+                            {placeName(l, availableLocations)}: {l.quantity}
                           </span>
                         ))}
                       </div>
@@ -773,13 +770,14 @@ const Inventory = () => {
                     <select value={formData.gstRate} onChange={e => setFormData({...formData, gstRate:e.target.value, ...(finalPrice ? { basePrice: priceWithoutGst(finalPrice, e.target.value) } : {})})} className={ic}>
                       {gstRateOptions(formData.gstRate).map(r => <option key={r} value={r}>{r}%{isOldGstRate(r) ? ' (purana)' : ''}</option>)}
                     </select>
+                    {taxedOnMrp(formData.hsnCode) && <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">Is HSN (pan masala / tambaku) par GST chhapi MRP par lagta hai (rule 31D). Ye app bikri ke daam par lagata hai: CA se poochhe bina is maal ka tax bill na banayein.</p>}
                     {isOldGstRate(formData.gstRate) && <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">Ye slab Sept 2025 me badal chuka hai. CA se naya rate pakka karein.</p>}</div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Customer price (GST ke saath)</label>
                     <input type="number" min="0" step="any" onWheel={disableWheel} onKeyDown={blockNeg} aria-label="Customer price"
                       value={finalPrice ?? (formData.basePrice ? calcFinal() : '')}
                       onChange={e => { setFinalPrice(e.target.value); setFormData({...formData, basePrice: e.target.value ? priceWithoutGst(e.target.value, formData.gstRate) : ''}); }} className={ic}/>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Ye likhne par bina GST wala price apne aap banega.</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{(getUser().gstMode ?? 'REGULAR') === 'REGULAR' ? 'Ye likhne par bina GST wala price apne aap banega.' : 'Aapki dukaan bill par GST nahi le sakti, isliye customer Base Price hi dega.'}</p>
                   </div>
                   {Number(formData.basePrice) > 0 && Number(formData.basePrice) < Number(formData.purchasePrice) && (
                     <p className="md:col-span-2 self-center text-sm font-bold text-red-600 dark:text-red-400">Sale price kharid daam se kam hai, har piece par nuksan hoga.</p>
@@ -812,7 +810,7 @@ const Inventory = () => {
                         <div>
                           <label className="block text-xs font-semibold text-amber-900 dark:text-amber-400 mb-1 transition-colors">Choose</label>
                           <select required value={loc.locationId} onChange={e => { const nl=[...locations]; nl[idx].locationId=e.target.value; setLocations(nl); }} className="w-full p-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-amber-300 dark:border-amber-700/50 rounded outline-none transition-colors">
-                            {availableLocations.map(l => <option key={l.id} value={l.id}>{l.name}{l.description ? ` (${l.description})`:''}</option>)}
+                            {availableLocations.map(l => <option key={l.id} value={l.id}>{placeName(l, availableLocations)}{l.description ? ` (${l.description})`:''}</option>)}
                           </select>
                         </div>
                       ) : (

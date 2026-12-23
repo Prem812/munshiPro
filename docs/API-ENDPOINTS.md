@@ -26,6 +26,12 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 |---|---|---|
 | POST | `/auth/login` | Public |
 | POST | `/auth/logout` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+| GET | `/auth/passkeys` | sab login wale |
+| DELETE | `/auth/passkeys/:id` | sab login wale |
+| POST | `/auth/passkeys/login/options` | Public |
+| POST | `/auth/passkeys/login/verify` | Public |
+| POST | `/auth/passkeys/register/options` | sab login wale |
+| POST | `/auth/passkeys/register/verify` | sab login wale |
 | POST | `/auth/pin/set` | ADMIN |
 | POST | `/auth/pin/verify` | ADMIN |
 | GET | `/auth/profile` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
@@ -180,6 +186,7 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 
 | Method | Path | Kaun |
 |---|---|---|
+| GET | `/gst-return/cmp08` | ADMIN |
 | GET | `/gst-return/download-csv` | ADMIN |
 | POST | `/gst-return/e-invoice/:id` | ADMIN |
 | PUT | `/gst-return/e-invoice/:id` | ADMIN |
@@ -220,6 +227,8 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 |---|---|---|
 | GET | `/locations` | canViewInventory, canBill, canManagePurchases |
 | POST | `/locations` | canManageInventory |
+| DELETE | `/locations/:id` | canManageInventory |
+| PUT | `/locations/:id` | canManageInventory |
 | GET | `/locations/products` | canViewInventory, canBill |
 
 ## loyalty
@@ -271,17 +280,17 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 | Method | Path | Kaun |
 |---|---|---|
 | POST | `/payments/create-temp-order` | canBill |
-| POST | `/payments/invoice/:id/create-order` | ...everyone, canBill |
-| GET | `/payments/invoice/:id/status` | ...everyone, canBill |
-| POST | `/payments/invoice/:id/upi-qr` | ...everyone, canBill |
-| POST | `/payments/invoice/verify` | ...everyone, canBill |
+| POST | `/payments/invoice/:id/create-order` | sab login wale, canBill |
+| GET | `/payments/invoice/:id/status` | sab login wale, canBill |
+| POST | `/payments/invoice/:id/upi-qr` | sab login wale, canBill |
+| POST | `/payments/invoice/verify` | sab login wale, canBill |
 | POST | `/payments/order/:id/create-order` | CUSTOMER |
 | POST | `/payments/order/:id/upi-qr` | CUSTOMER |
 | POST | `/payments/order/verify` | CUSTOMER |
-| GET | `/payments/razorpay-key` | ...everyone, canBill |
+| GET | `/payments/razorpay-key` | sab login wale, canBill |
 | POST | `/payments/razorpay/order` | ADMIN |
 | POST | `/payments/razorpay/verify` | ADMIN |
-| GET | `/payments/upi-qr` | ...everyone, canBill |
+| GET | `/payments/upi-qr` | sab login wale, canBill |
 
 ## plans
 
@@ -330,6 +339,7 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 | DELETE | `/purchases/:id` | canManagePurchases |
 | PUT | `/purchases/:id` | canManagePurchases |
 | POST | `/purchases/:id/return` | canManagePurchases |
+| DELETE | `/purchases/payments/:id` | ADMIN |
 | GET | `/purchases/suppliers` | canManagePurchases |
 | POST | `/purchases/suppliers` | canManagePurchases |
 | PUT | `/purchases/suppliers/:id` | canManagePurchases |
@@ -359,6 +369,12 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 | GET | `/rates/:partyId` | canViewCustomers, canBill |
 | PUT | `/rates/:partyId` | ADMIN |
 | DELETE | `/rates/:partyId/:productId` | ADMIN |
+
+## reports
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/reports/annual` | ADMIN |
 
 ## sa-config
 
@@ -400,17 +416,17 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 
 | Method | Path | Kaun |
 |---|---|---|
-| GET | `/tickets` | ...people |
+| GET | `/tickets` | sab login wale |
 | POST | `/tickets` | ADMIN, EMPLOYEE |
 | PUT | `/tickets/:id/forward` | ADMIN |
-| GET | `/tickets/:id/messages` | ...people |
-| PUT | `/tickets/:id/status` | ...people |
+| GET | `/tickets/:id/messages` | sab login wale |
+| PUT | `/tickets/:id/status` | sab login wale |
 | GET | `/tickets/all` | SUPERADMIN |
 | GET | `/tickets/dm/:id` | ADMIN, EMPLOYEE |
 | GET | `/tickets/dm/my-admin/id` | EMPLOYEE |
 | GET | `/tickets/dm/my-employees/list` | ADMIN |
-| GET | `/tickets/dm/unread/count` | ...people |
-| GET | `/tickets/my` | ...people |
+| GET | `/tickets/dm/unread/count` | sab login wale |
+| GET | `/tickets/my` | sab login wale |
 
 ## users
 

@@ -82,3 +82,18 @@ export const amountInWords = (amount) => {
   const rupees = Math.floor(paise / 100), rest = paise % 100;
   return `Rupees ${words(rupees) || 'Zero'}${rest ? ` and ${words(rest)} Paise` : ''} Only`;
 };
+
+
+/** Name the law gives a bill. Same rule as munshi-backend/src/common/gst.ts */
+export const docTypeOf = (mode, rates, toRegistered) => {
+  if (mode === 'NONE') return 'NON_GST';
+  if (mode === 'COMPOSITION') return 'COMPOSITION';
+  const zero = rates.filter(r => Number(r) === 0).length;
+  return zero === rates.length ? 'BILL_OF_SUPPLY' : zero && !toRegistered ? 'INVOICE_CUM_BILL' : 'TAX_INVOICE';
+};
+/** Union territories without their own legislature charge UTGST in place of SGST */
+export const stateTax = (state) => ['Chandigarh', 'Andaman and Nicobar Islands', 'Lakshadweep', 'Dadra and Nagar Haveli and Daman and Diu', 'Ladakh'].includes(state) ? 'UTGST' : 'SGST';
+/** GST on the printed MRP, not on the selling price, since 1 Feb 2026 (rule 31D). Same list as the backend. */
+export const taxedOnMrp = (hsn) => /^(21069020|2401|2402|2403|240411|240419)/.test(hsn || '') && !/^240319(21|29)/.test(hsn || '');
+/** E-way bill limit for goods moving inside a state */
+export const ewayLimit = (state) => ['Bihar', 'Delhi', 'Jharkhand', 'Madhya Pradesh', 'Maharashtra', 'Punjab', 'Rajasthan', 'Tamil Nadu'].includes(state) ? 100000 : 50000;

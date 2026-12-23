@@ -20,7 +20,9 @@ export class BooksController {
   private async stockAt(shopId: string, at: Date) {
     const [now] = await this.db.$queryRaw<{ v: unknown }[]>`SELECT COALESCE(SUM(quantity * cost), 0) AS v FROM "StockBatch" WHERE "adminId" = ${shopId}`;
     const [later] = await this.db.$queryRaw<{ v: unknown }[]>`SELECT COALESCE(SUM(CASE WHEN direction = 'IN' THEN qty ELSE -qty END * COALESCE("unitCost", 0)), 0) AS v FROM "StockMovement" WHERE "adminId" = ${shopId} AND "createdAt" >= ${at}`;
-    return r2(n(now.v) - n(later.v));
+    // On a challan or on the way to the godown: out of the racks, but still ours
+    const [away] = await this.db.$queryRaw<{ v: unknown }[]>`SELECT COALESCE(SUM(CASE WHEN direction = 'OUT' THEN qty ELSE -qty END * COALESCE("unitCost", 0)), 0) AS v FROM "StockMovement" WHERE "adminId" = ${shopId} AND "createdAt" < ${at} AND type IN ('TRANSFER_OUT', 'TRANSFER_IN', 'CHALLAN_OUT', 'CHALLAN_IN')`;
+    return r2(n(now.v) - n(later.v) + n(away.v));
   }
 
   @Get('annual') @Roles('ADMIN')

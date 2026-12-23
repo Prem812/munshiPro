@@ -21,6 +21,7 @@
 | 13 | WhatsApp API se bill, udhaar reminder | Settings > Integrations, Udhaar Khata |
 | 14 | E-invoice, e-way bill, GSTR-1 ki portal JSON | E-Invoice, GST Returns |
 | 15 | Godown transfer, raat ka auto backup | Multi-Store, `BACKUP_DIR` |
+| + | Saal ka hisaab (ITR), composition, rack, face/fingerprint login | [Jaanch report](AUDIT-2026-12-23.md) |
 
 Security: `xlsx` badla (`@e965/xlsx` 0.20.3, SheetJS ka doosre ne publish kiya hua version), maintenance OTP server par.
 
@@ -28,7 +29,7 @@ Security: `xlsx` badla (`@e965/xlsx` 0.20.3, SheetJS ka doosre ne publish kiya h
 
 - GST filing aur IRN **seedha** nahi hota, GSP ka paid account chahiye. App JSON deti hai, portal par upload karein, IRN wapas daalein.
 - 0% GST wala maal GSTR-1 me "nil rated" jaata hai. Agar aapka maal "exempt" ya "non-GST" hai to portal par badlein.
-- Cess ka hisaab nahi hai (tambaku, cold drink wagairah).
+- Tambaku/pan masala par MRP wala GST (rule 31D), reverse charge, TDS/TCS, PF/ESI nahi hai.
 - WhatsApp API ko Meta se approved template chahiye. Bina iske button WhatsApp kholta hai, bhejna aapko hota hai.
 - Offline bill me server ka number baad me milta hai; tab tak SYNC-PENDING chhapta hai.
 - Do dukaan ek hi mobile wale customer ko login dein to dono ka khata ek hi login me dikhta hai.

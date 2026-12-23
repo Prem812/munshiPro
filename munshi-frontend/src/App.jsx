@@ -34,6 +34,7 @@ import OrderList            from './pages/OrderList';
 import Expenses             from './pages/Expenses';
 import Employees            from './pages/Employees';
 import GstReturn            from './pages/GstReturn';
+import AnnualReport         from './pages/AnnualReport';
 import EInvoice             from './pages/EInvoice';
 import TallyExport          from './pages/TallyExport';
 import SmartInventory       from './pages/SmartInventory';
@@ -156,6 +157,7 @@ function App() {
           <Route path="/purchases" element={<PermissionGuard perm="canManagePurchases"><Purchases/></PermissionGuard>}/>
           <Route path="/expenses" element={<PermissionGuard perm="canManageExpenses"><Expenses/></PermissionGuard>}/>
           <Route path="/reports" element={<PermissionGuard perm="canViewReports" adminOnly={true}><Reports/></PermissionGuard>}/>
+          <Route path="/annual-report" element={<PermissionGuard adminOnly={true}><AnnualReport/></PermissionGuard>}/>
           <Route path="/support" element={<PermissionGuard><Support/></PermissionGuard>}/>
           <Route path="/settings" element={<PermissionGuard adminOnly={true}><Settings/></PermissionGuard>}/>
           <Route path="/order-list" element={<PermissionGuard adminOnly={true}><OrderList/></PermissionGuard>}/>

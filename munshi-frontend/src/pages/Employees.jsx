@@ -46,6 +46,7 @@ const downloadSalaryPDF = (slip, empName, firmName = 'munshiPro') => {
   doc.text(`Days Present: ${slip.daysPresent} / ${slip.daysInMonth}`, 20, 58);
   doc.text(`Half Days: ${slip.halfDays}`, 120, 50);
   doc.text(`Days Absent: ${slip.daysAbsent}`, 120, 58);
+  if (slip.daysNotJoined > 0) doc.text(`Before joining: ${slip.daysNotJoined}`, 120, 42);
   autoTable(doc, {
     startY: 68,
     head: [['Vivran (Description)', 'Rashi (Amount)']],
@@ -118,8 +119,9 @@ export default function Employees() {
   const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
   const [selYear, setSelYear]   = useState(now.getFullYear());
   const [showGenModal, setShowGenModal] = useState(false);
+  const [paying, setPaying] = useState(null);
   const [genForm, setGenForm]           = useState({
-    employeeId: '', bonus: '0', deductions: '0', advanceDeducted: '0', remarks: ''
+    employeeId: '', overtimeHrs: '0', overtimeRate: '2', bonus: '0', deductions: '0', advanceDeducted: '0', remarks: ''
   });
   const { data: employees = [], isLoading: empLoading } = useQuery({
     queryKey: ['employees'],
@@ -196,7 +198,7 @@ export default function Employees() {
   });
 
   const markPaidMut = useMutation({
-    mutationFn: (slipId) => api.put(`/employees/salary/${slipId}/pay`, { paymentMode: 'CASH' }).then(r => r.data),
+    mutationFn: ({ id, mode }) => api.put(`/employees/salary/${id}/pay`, { paymentMode: mode }).then(r => r.data),
     onSuccess: () => {
       toast.success('Salary paid mark ho gayi! 🎊');
       qc.invalidateQueries({ queryKey: ['salary'] });
@@ -440,7 +442,10 @@ export default function Employees() {
             </div>
             <button onClick={() => {
                 if (employees.length === 0) return toast.error('Koi employee nahi hai');
-                employees.forEach(emp => {
+                // A slip already made keeps its bonus, overtime and deductions
+                const todo = employees.filter(e => !salaryList.some(s => s.employeeId === e.id));
+                if (!todo.length) return toast('Sab ki slip ban chuki hai. Badalne ke liye us line ka ₹ button dabayein.');
+                todo.forEach(emp => {
                   genSalMut.mutate({
                     employeeId: emp.id, month: selMonth, year: selYear,
                     bonus: 0, deductions: 0,
@@ -505,6 +510,7 @@ export default function Employees() {
                           {slip.halfDays > 0 && (
                             <p className="text-[10px] text-amber-600 dark:text-amber-400 transition-colors">({slip.halfDays} half)</p>
                           )}
+                          {slip.daysNotJoined > 0 && <p className="text-[10px] text-slate-500 dark:text-slate-400">{slip.daysNotJoined} din join se pehle</p>}
                         </td>
                         <td className="px-4 py-3 text-center text-sm text-slate-600 dark:text-slate-400 transition-colors">{slip.overtimeHrs > 0 ? `${slip.overtimeHrs}h` : '—'}</td>
                         <td className="px-4 py-3 text-right">
@@ -539,13 +545,14 @@ export default function Employees() {
                               <Download size={13} />
                             </button>
                             {!slip.isPaid && (
-                              <button onClick={() => markPaidMut.mutate(slip.id)} disabled={markPaidMut.isPending} className="p-1.5 bg-green-50 dark:bg-green-900/30 hover:bg-green-100 dark:hover:bg-green-900/50 text-green-700 dark:text-green-400 rounded-lg border border-green-100 dark:border-green-800/50 transition-colors" title="Paid Mark Karo" ><CheckCircle size={13} /></button>
+                              <button aria-label={`${slip.employee?.user?.name} ki salary di`} onClick={() => setPaying(slip)} disabled={markPaidMut.isPending} className="p-1.5 bg-green-50 dark:bg-green-900/30 hover:bg-green-100 dark:hover:bg-green-900/50 text-green-700 dark:text-green-400 rounded-lg border border-green-100 dark:border-green-800/50 transition-colors" title="Paid Mark Karo" ><CheckCircle size={13} /></button>
                             )}
 
                             <button
                               onClick={() => {
                                 setGenForm({
                                   employeeId:      slip.employeeId,
+                                  overtimeHrs:     String(slip.overtimeHrs || 0), overtimeRate: '2',
                                   bonus:           String(slip.bonus || 0),
                                   deductions:      String(slip.deductions || 0),
                                   advanceDeducted: String(slip.advanceDeducted || 0),
@@ -616,6 +623,16 @@ export default function Employees() {
           </div>
         </div>
       )}
+      {paying && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-3 text-slate-800 dark:text-slate-100">
+            <h2 className="font-black">{paying.employee?.user?.name}: ₹{Number(paying.netPayable).toLocaleString('en-IN')} kaise diya?</h2>
+            {paying.netPayable > 10000 && <p className="text-xs text-amber-700 dark:text-amber-400">₹10,000 se zyada cash salary income tax me kharcha nahi maani jaati. Bank ya UPI se dein.</p>}
+            <div className="grid grid-cols-3 gap-2">{[['BANK', 'Bank'], ['UPI', 'UPI'], ['CASH', 'Cash']].map(([mode, l]) => <button key={mode} disabled={markPaidMut.isPending} onClick={() => { markPaidMut.mutate({ id: paying.id, mode }); setPaying(null); }} className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">{l}</button>)}</div>
+            <button onClick={() => setPaying(null)} className="w-full py-2 text-sm text-slate-500">Cancel</button>
+          </div>
+        </div>
+      )}
       {showGenModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-colors">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm transition-colors">
@@ -626,6 +643,8 @@ export default function Employees() {
             <div className="p-5 space-y-3 transition-colors">
               <p className="text-sm text-slate-500 dark:text-slate-400 transition-colors">{MONTHS[selMonth - 1]} {selYear} ke liye</p>
               {[
+                { label: 'Overtime (ghante)',      key: 'overtimeHrs',     type: 'number' },
+                { label: 'Overtime rate (x guna)', key: 'overtimeRate',    type: 'number' },
                 { label: 'Bonus (Rs.)',            key: 'bonus',           type: 'number' },
                 { label: 'Deductions (Rs.)',       key: 'deductions',      type: 'number' },
                 { label: 'Advance Deducted (Rs.)', key: 'advanceDeducted', type: 'number' },

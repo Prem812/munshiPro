@@ -6,8 +6,10 @@ import api from '../api/axiosConfig';
 import { enqueue } from '../api/offlineStore';
 import { fetchEveryInvoice } from '../api/invoices';
 import InvoicePrint from '../components/InvoicePrint';
-import { checkGstin } from '../utils/gst';
+import { docTypeOf, checkGstin } from '../utils/gst';
 import { isExpired, daysToExpiry, sellableStock } from '../utils/stockMeta';
+import Qr from '../components/Qr';
+import { pickPlan } from '../utils/places';
 import { priceBill } from '../utils/billMath';
 import { newId } from '../utils/id';
 import SerialPicker from '../components/SerialPicker';
@@ -25,7 +27,6 @@ const INDIA_STATES = [
 ];
 
 const StaticUpiQr = ({ upiId, firmName, amount, note }) => {
-  const ref = React.useRef(null);
   const [copied, setCopied] = React.useState(false);
 
   const upiLink = React.useMemo(() => {
@@ -35,26 +36,6 @@ const StaticUpiQr = ({ upiId, firmName, amount, note }) => {
     return `upi://pay?${p.toString()}`;
   }, [upiId, firmName, amount, note]);
 
-  React.useEffect(() => {
-    if (!upiLink || !ref.current) return;
-    const renderQR = () => {
-      if (!ref.current) return;
-      ref.current.innerHTML = '';
-      try {
-        new window.QRCode(ref.current, {
-          text: upiLink, width: 200, height: 200,
-          colorDark: '#1e293b', colorLight: '#ffffff',
-          correctLevel: window.QRCode?.CorrectLevel?.M || 1,
-        });
-      } catch {}
-    };
-    if (window.QRCode) { renderQR(); return; }
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
-    s.onload = renderQR;
-    document.head.appendChild(s);
-  }, [upiLink]);
-
   const copyLink = () => {
     navigator.clipboard.writeText(upiLink).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
   };
@@ -62,7 +43,7 @@ const StaticUpiQr = ({ upiId, firmName, amount, note }) => {
   return (
     <div className="flex flex-col items-center gap-3">
       <div className="bg-white p-3 rounded-2xl border-2 border-orange-200 dark:border-orange-800 shadow-md relative">
-        <div ref={ref} />
+        <Qr value={upiLink} size={200} dark="#1e293b"/>
         {amount > 0 && (
           <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-green-600 text-white text-xs font-black px-3 py-1 rounded-full shadow-md whitespace-nowrap">
             ₹{Number(amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })} pre-filled
@@ -284,23 +265,6 @@ const Billing = () => {
     s.onload = () => resolve(true); s.onerror = () => resolve(false);
     document.head.appendChild(s);
   });
-
-  const loadQrScript = () => new Promise(resolve => {
-    if (window.QRCode) return resolve(true);
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
-    s.onload = () => resolve(true); s.onerror = () => resolve(false);
-    document.head.appendChild(s);
-  });
-
-  const renderQr = async (elementId, text) => {
-    await loadQrScript();
-    const el = document.getElementById(elementId);
-    if (!el || !window.QRCode) return;
-    el.innerHTML = '';
-    try { new window.QRCode(el, { text, width: 220, height: 220, colorDark: '#1e293b', colorLight: '#ffffff' }); }
-    catch {}
-  };
 
   const startRazorpayCheckout = async (invoiceId, amount, description) => {
     const cfg = payConfig || await loadPayConfig();
@@ -635,9 +599,13 @@ const Billing = () => {
 
   const removeFromCart = (id) => setCart(cart.filter(item => item.productId !== id));
 
+  // Unregistered and composition shops may not charge GST; the server applies the same rule
+  const gstMode = shopSettings.profile.gstMode ?? currentUser.gstMode ?? 'REGULAR';
+  const taxOf = (rate) => gstMode === 'REGULAR' ? Number(rate) || 0 : 0;
+
   const getSubtotals = () => {
     const isInterState = customer.state !== ADMIN_STATE;
-    const lines = cart.map(i => ({ rate: Number(i.rate) || 0, quantity: i.qty, gstRate: Number(i.gstRate) || 0 }));
+    const lines = cart.map(i => ({ rate: Number(i.rate) || 0, quantity: i.qty, gstRate: taxOf(i.gstRate) }));
     return { lines, isInterState, preDiscountTotal: priceBill(lines, { interState: isInterState }).grandTotal };
   };
   
@@ -816,13 +784,14 @@ const Billing = () => {
   /** The cart in the shape of a server invoice: for offline bills and estimates */
   const draftInvoice = (extra) => ({
       date: new Date().toISOString(),
+      docType: docTypeOf(gstMode, cart.map(i => taxOf(i.gstRate)), customerType === 'B2B'),
       partyName: customer.name,
       party: { mobile: customer.mobile, address: customer.address, state: customer.state, ...(customerType === 'B2B' && { gstin: customer.gstin, firmName: customer.firmName }) },
       admin: shopSettings.profile.firmName ? shopSettings.profile : currentUser,
       items: cart.map((item, k) => ({
         id: item.productId,
-        product: { name: item.name, hsnCode: item.hsnCode, gstRate: item.gstRate, unit: item.unit },
-        gstRate: item.gstRate,
+        product: { name: item.name, hsnCode: item.hsnCode, gstRate: taxOf(item.gstRate), unit: item.unit },
+        gstRate: taxOf(item.gstRate),
         quantity: item.qty,
         rate: item.rate,
         serials: item.serials,
@@ -850,6 +819,8 @@ const Billing = () => {
     if (cart.some(item => !(item.qty > 0))) return 'Har item ki quantity 0 se zyada honi chahiye!';
     if (!customer.name.trim()) return 'Customer name is required!';
     if (customerType === 'B2B' && !gstinCheck.valid) return gstinCheck.error;
+    if (gstMode !== 'NONE' && customerType !== 'B2B' && bill.totalTaxable >= 50000 && !customer.address?.trim()) return '₹50,000 ya zyada ke bill me customer ka pata zaroori hai (GST rule 46)';
+    if (gstMode === 'COMPOSITION' && isInterState) return 'Composition scheme me doosre state ko maal nahi bech sakte';
     return null;
   };
   const billProblemPay = () => {
@@ -1258,12 +1229,12 @@ const Billing = () => {
               {customerType === 'B2B' ? (
                 <><span className="font-black block mb-0.5">B2B (Business)</span>IGST or CGST+SGST based on state. GSTIN required for GST invoice.</>
               ) : (
-                <><span className="font-black block mb-0.5">B2C (Retail)</span>Regular customer bill. GST is added on top of the item price.</>
+                <><span className="font-black block mb-0.5">B2C (Retail)</span>{gstMode === 'REGULAR' ? 'Regular customer bill. GST is added on top of the item price.' : gstMode === 'COMPOSITION' ? 'Composition dukaan: bill of supply banega, customer se GST nahi liya jaata.' : 'Dukaan ka GSTIN nahi hai, isliye bill par GST nahi lagega.'}</>
               )}
             </div>
             <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[10px] font-bold ${isInterState ? 'bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 text-orange-700 dark:text-orange-400' : 'bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-400'}`}>
               <span>Tax Type</span>
-              <span className="font-black">{isInterState ? 'IGST (Inter-state)' : 'CGST + SGST (Intra)'}</span>
+              <span className="font-black">{gstMode !== 'REGULAR' ? 'GST nahi' : isInterState ? 'IGST (Inter-state)' : 'CGST + SGST (Intra)'}</span>
             </div>
           </div>
         </div>
@@ -1301,7 +1272,7 @@ const Billing = () => {
                                 <span className="font-black text-slate-900 dark:text-slate-200 text-sm">₹{rateFor(product)}</span>{rateFor(product) !== Number(product.basePrice) && <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">special rate</span>}
                                 {product.sku && <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono bg-slate-100 dark:bg-slate-800 px-1 rounded">{product.sku}</span>}
                                 <span className={`text-[10px] font-bold ${stockFor(product) > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>{stockFor(product) > 0 ? `${stockFor(product)} in stock` : '⚠ Out of stock'}</span>
-                                <span className="text-[10px] text-blue-500 dark:text-blue-400 font-bold">{product.gstRate}% GST</span>
+                                <span className="text-[10px] text-blue-500 dark:text-blue-400 font-bold">{taxOf(product.gstRate)}% GST</span>
                                 {daysToExpiry(product) !== null && daysToExpiry(product) <= 30 && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">{isExpired(product) ? 'Expired' : `Expiry ${daysToExpiry(product)} din`}</span>}
                               </div>
                               {locs.length > 0 && (
@@ -1363,17 +1334,9 @@ const Billing = () => {
               ) : (
                 <div className="space-y-2">
                   {cart.map(item => {
-                    const locs = (productLocations[item.productId] || []).filter(l => !storeId || stores.length < 2 || l.storeId === storeId);
-                    const needed = item.qty;
-                    let remaining = needed;
-                    const plan = [];
-                    for (const loc of locs) {
-                      if (remaining <= 0) break;
-                      const take = Math.min(loc.quantity, remaining);
-                      plan.push({ name: loc.name, take });
-                      remaining -= take;
-                    }
-                    const canFulfill = locs.length === 0 || remaining <= 0;
+                    const prod = products.find(p => p.id === item.productId);
+                    const { plan, short } = pickPlan(prod?.batches, item.qty, stores.length > 1 ? storeId : '');
+                    const locs = prod?.batches || [], needed = item.qty, remaining = short, canFulfill = !short;
 
                     return (
                       <div key={item.productId} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5">
@@ -1384,7 +1347,7 @@ const Billing = () => {
                             </div>
                             <span className="text-[10px] text-slate-500 dark:text-slate-400">₹{may('canEditRate')
                               ? <input type="number" min="0" step="any" aria-label={`${item.name} rate`} title="Rate badal sakte hain" value={item.rateText ?? item.rate} onChange={e => changeRate(item.productId, e.target.value)} onBlur={() => settleRate(item.productId)} className="w-14 bg-transparent border-b border-dashed border-slate-400 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 hide-arrows"/>
-                              : item.rate} · <span className="text-blue-600 dark:text-blue-400 font-bold">{item.gstRate}% GST</span></span>
+                              : item.rate} · <span className="text-blue-600 dark:text-blue-400 font-bold">{taxOf(item.gstRate)}% GST</span></span>
 
                             {item.trackSerial && <SerialPicker productId={item.productId} name={item.name} need={item.qty} value={item.serials} onChange={serials => setCart(c => c.map(i => i.productId === item.productId ? { ...i, serials } : i))}/>}
                             {/* 🔥 Smart fulfillment guide */}
@@ -1397,7 +1360,7 @@ const Billing = () => {
                                 <div className="flex flex-wrap gap-1">
                                   {plan.map((p, i) => (
                                     <span key={i} className={`font-bold px-1.5 py-0.5 rounded-full ${canFulfill ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300' : 'bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300'}`}>
-                                      {p.take} from <span className="underline">{p.name}</span>
+                                      {p.take} from <span className="underline">{p.name}</span>{p.batchNo && ` (batch ${p.batchNo})`}
                                     </span>
                                   ))}
                                   {remaining > 0 && (

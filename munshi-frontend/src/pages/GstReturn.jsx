@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
+import { getUser } from '../utils/session';
+import Cmp08 from '../components/Cmp08';
 import api from '../api/axiosConfig';
 import { localMonth, previousMonth, financialYearStart } from '../utils/date';
 import toast from 'react-hot-toast';
@@ -94,6 +96,7 @@ export default function GstReturn({ user }) {
   const [filingConfig, setFilingConfig] = useState(null);
   const [filing,       setFiling]       = useState(false);
   const [filedResult,  setFiledResult]  = useState(null);
+  const composition = isAdmin && getUser().gstMode === 'COMPOSITION';
   const [showApiModal, setShowApiModal] = useState(false);
 
   useEffect(() => {
@@ -167,6 +170,7 @@ export default function GstReturn({ user }) {
   }, [month]);
 
   useEffect(() => {
+    if (composition) return;
     if (tab === 'gstr3b' && isAdmin)      fetchGstr3b();
     if (tab === 'gstr1'  && isAdmin)      fetchGstr1();
     if (tab === 'quarterly' && isAdmin)   fetchQuarterly();
@@ -212,6 +216,8 @@ export default function GstReturn({ user }) {
     const y   = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
     return `${y}-${String(y + 1).slice(-2)}`;
   };
+
+  if (composition) return <Cmp08/>;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 transition-colors">
@@ -409,6 +415,20 @@ export default function GstReturn({ user }) {
                     </table>
                   </div>
                 </div>
+                {gstr3b.interStateUnregistered?.length > 0 && (
+                  <div className="bg-white dark:bg-slate-900 rounded-xl border dark:border-slate-800 p-4 text-sm text-slate-700 dark:text-slate-200">
+                    <h3 className="font-black mb-2">Table 3.2: doosre state ke bina GSTIN wale customer</h3>
+                    {gstr3b.interStateUnregistered.map(s => <div key={s.code} className="flex justify-between py-1.5 border-t border-slate-100 dark:border-slate-800"><span>{s.state} ({s.code})</span><span className="font-mono">{fmt(s.taxable)} · IGST {fmt(s.igst)}</span></div>)}
+                  </div>
+                )}
+                {gstr3b.payable && (
+                  <div className="bg-white dark:bg-slate-900 rounded-xl border dark:border-slate-800 p-4 text-sm text-slate-700 dark:text-slate-200">
+                    <h3 className="font-black mb-1">Jama karna hoga: {fmt(gstr3b.payable.cash.total)}</h3>
+                    <p>IGST {fmt(gstr3b.payable.cash.igst)} · CGST {fmt(gstr3b.payable.cash.cgst)} · SGST {fmt(gstr3b.payable.cash.sgst)}</p>
+                    {gstr3b.payable.creditLeft.total > 0 && <p className="text-emerald-700 dark:text-emerald-400">Agle mahine ke liye credit bachega: {fmt(gstr3b.payable.creditLeft.total)}</p>}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Sirf is mahine ki bikri aur kharid se. Portal par pada purana credit, late fee, byaj aur reverse charge isme nahi hai.</p>
+                  </div>
+                )}
                 <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl px-4 py-3 text-xs text-amber-700 dark:text-amber-400 font-medium transition-colors">
                   ⚠️ This is a <strong className="dark:text-amber-200">system-generated summary</strong> based on your invoices. Please verify against your official GST portal before filing. Download GSTR-1 CSV for portal upload.
                 </div>
@@ -431,6 +451,12 @@ export default function GstReturn({ user }) {
                     <Download size={13}/> Download CSV
                   </button>
                 </div>
+                {gstr1.issues?.length > 0 ? (
+                  <div className="rounded-xl border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 p-4 text-sm space-y-2 text-slate-700 dark:text-slate-200">
+                    <h3 className="font-black">Upload se pehle ye theek karein</h3>
+                    {gstr1.issues.map(x => <div key={x.text} className={`border-l-4 pl-3 ${x.level === 'ERROR' ? 'border-red-500' : 'border-amber-400'}`}><p>{x.text}</p><p className="text-xs text-slate-500 dark:text-slate-400">{x.items.join(', ')}</p></div>)}
+                  </div>
+                ) : <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">HSN, rate aur credit note ki jaanch me koi kami nahi mili.</p>}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <StatCard label="Total Invoices" value={fmtn(gstr1.invoiceCount)} color="blue"/>
                   <StatCard label="Taxable" value={fmt(gstr1.totals?.taxable)} color="green"/>

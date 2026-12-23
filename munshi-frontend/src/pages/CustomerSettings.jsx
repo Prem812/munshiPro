@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { User, Lock, Mail, Save, Building, FileText, MapPin, RefreshCw } from 'lucide-react';
+import FaceLogin from '../components/FaceLogin';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 
@@ -158,7 +159,7 @@ const CustomerSettings = () => {
               </div>
               <div className="space-y-1">
                 <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase ml-1 transition-colors">New Password</label>
-                <input type="password" placeholder="Min. 6 characters" value={passwords.new} onChange={e => setPasswords({...passwords, new: e.target.value})} className="w-full p-3 border border-slate-200 dark:border-slate-700 rounded-2xl focus:ring-2 focus:ring-orange-500 dark:focus:ring-orange-400 outline-none bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors" />
+                <input type="password" placeholder="Min. 8 characters" value={passwords.new} onChange={e => setPasswords({...passwords, new: e.target.value})} className="w-full p-3 border border-slate-200 dark:border-slate-700 rounded-2xl focus:ring-2 focus:ring-orange-500 dark:focus:ring-orange-400 outline-none bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors" />
               </div>
               <div className="space-y-1">
                 <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase ml-1 transition-colors">Confirm New Password</label>
@@ -170,6 +171,7 @@ const CustomerSettings = () => {
               </button>
             </div>
           </div>
+          <div className="bg-white dark:bg-slate-900 rounded-[2rem]"><FaceLogin/></div>
         </div>
       </div>
     </div>

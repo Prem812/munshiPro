@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, Save, Search, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { gstRateOptions } from '../utils/gst';
 import { localDate } from '../utils/date';
+import { placeName } from '../utils/places';
 
 const box = 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-emerald-500';
 const label = 'text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-0.5';
@@ -15,16 +16,19 @@ const PurchaseForm = ({ bill, suppliers, products, onClose, onSaved }) => {
   const [form, setForm] = useState(() => ({
     id: bill?.id || null, invoiceNumber: bill?.invoiceNumber || '', supplierId: bill?.supplierId || '', paidAmount: bill?.paidAmount || '', paymentMode: 'CASH',
     date: bill?.date ? localDate(new Date(bill.date)) : localDate(), updatePrice: true, orderListIds: bill?.orderListIds || [],
-    items: (bill?.items || []).map(i => ({ productId: i.productId, name: i.product?.name || i.name, quantity: i.quantity, rate: i.rate, gstRate: i.gstRate ?? products.find(p => p.id === i.productId)?.gstRate ?? 0, batchNo: i.batchNo || '', expiryDate: (i.expiryDate || '').slice(0, 10), mrp: i.mrp || '', newSalePrice: '', serials: (i.serials || []).join('\n') })),
+    items: (bill?.items || []).map(i => ({ productId: i.productId, name: i.product?.name || i.name, quantity: i.quantity, rate: i.rate, gstRate: i.gstRate ?? products.find(p => p.id === i.productId)?.gstRate ?? 0, batchNo: i.batchNo || '', expiryDate: (i.expiryDate || '').slice(0, 10), mrp: i.mrp || '', newSalePrice: '', locationId: i.locationId || '', serials: (i.serials || []).join('\n') })),
   }));
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [places, setPlaces] = useState([]);
+  useEffect(() => { api.get('/locations').then(r => setPlaces(r.data)).catch(() => {}); }, []);
+  const supplier = suppliers.find(s => s.id === form.supplierId);
   const set = (patch) => setForm(f => ({ ...f, ...patch }));
   const edit = (k, patch) => setForm(f => ({ ...f, items: f.items.map((x, i) => i === k ? { ...x, ...patch } : x) }));
   const add = (p) => {
     if (form.items.some(i => i.productId === p.id && !p.trackSerial && !i.batchNo)) return toast.error('Pehle se bill me hai');
-    set({ items: [...form.items, { productId: p.id, name: p.name, quantity: 1, rate: p.purchasePrice || 0, gstRate: p.gstRate ?? 0, batchNo: '', expiryDate: '', mrp: '', newSalePrice: '', serials: '' }] });
+    set({ items: [...form.items, { productId: p.id, name: p.name, quantity: 1, rate: p.purchasePrice || 0, gstRate: p.gstRate ?? 0, batchNo: '', expiryDate: '', mrp: '', newSalePrice: '', locationId: p.locations?.[0]?.locationId || '', serials: '' }] });
     setSearch('');
   };
   const taxable = form.items.reduce((s, i) => s + (Number(i.quantity) || 0) * (Number(i.rate) || 0), 0);
@@ -35,10 +39,10 @@ const PurchaseForm = ({ bill, suppliers, products, onClose, onSaved }) => {
     if (form.items.some(i => !(Number(i.quantity) > 0))) return toast.error('Har item ki quantity daalein');
     setBusy(true);
     const { id, ...rest } = form;
-    const body = { ...rest, paidAmount: Number(form.paidAmount) || 0, items: form.items.map(i => ({ productId: i.productId, quantity: Number(i.quantity), rate: Number(i.rate) || 0, gstRate: Number(i.gstRate) || 0, batchNo: i.batchNo, expiryDate: i.expiryDate || undefined, mrp: Number(i.mrp) || undefined, newSalePrice: Number(i.newSalePrice) || undefined, serials: serialList(i.serials).length ? serialList(i.serials) : undefined })) };
+    const body = { ...rest, paidAmount: Number(form.paidAmount) || 0, items: form.items.map(i => ({ productId: i.productId, quantity: Number(i.quantity), rate: Number(i.rate) || 0, gstRate: Number(i.gstRate) || 0, batchNo: i.batchNo, expiryDate: i.expiryDate || undefined, locationId: i.locationId || undefined, mrp: Number(i.mrp) || undefined, newSalePrice: Number(i.newSalePrice) || undefined, serials: serialList(i.serials).length ? serialList(i.serials) : undefined })) };
     try {
       const { data } = id ? await api.put(`/purchases/${id}`, body) : await api.post('/purchases', body);
-      toast.success(data.message); onSaved();
+      toast.success(data.message); if (data.warning) toast(data.warning, { icon: '⚠️', duration: 9000 }); onSaved();
     } catch (e) { toast.error(e.response?.data?.message || 'Save nahi hua', { duration: 6000 }); }
     finally { setBusy(false); }
   };
@@ -59,6 +63,7 @@ const PurchaseForm = ({ bill, suppliers, products, onClose, onSaved }) => {
             <label><span className={label}>Bill date</span><input type="date" max={localDate()} value={form.date} onChange={e => set({ date: e.target.value })} className={`${box} w-full`}/></label>
             <label><span className={label}>Abhi diya (₹)</span><span className="flex gap-1"><input type="number" min="0" value={form.paidAmount} onChange={e => set({ paidAmount: e.target.value })} className={`${box} w-full min-w-0`}/><select aria-label="Payment mode" value={form.paymentMode} onChange={e => set({ paymentMode: e.target.value })} className={box}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option></select></span></label>
           </div>
+          {supplier && !supplier.gstin && tax > 0 && <p className="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">{supplier.name} ka GSTIN nahi hai. Bina GSTIN wala supplier GST nahi le sakta aur iska input credit nahi milega. Bill par GST hai to pehle supplier me GSTIN daalein, warna GST 0% karein.</p>}
           <div className="relative">
             <Search size={15} className="absolute left-3 top-2.5 text-slate-400"/>
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Product jodne ke liye naam, SKU ya barcode" className={`${box} w-full pl-9 py-2`}/>
@@ -76,6 +81,7 @@ const PurchaseForm = ({ bill, suppliers, products, onClose, onSaved }) => {
                   <label><span className={label}>Rate, bina GST</span><input type="number" min="0" step="any" aria-label={`${i.name} rate`} value={i.rate} onChange={e => edit(k, { rate: e.target.value })} className={`${box} w-24`}/></label>
                   <label><span className={label}>GST %</span><select aria-label={`${i.name} gst`} value={String(i.gstRate)} onChange={e => edit(k, { gstRate: e.target.value })} className={box}>{gstRateOptions(i.gstRate).map(r => <option key={r} value={String(r)}>{r}%</option>)}</select></label>
                   <span className="w-24 text-right font-black pb-1.5">₹{money((Number(i.quantity) || 0) * (Number(i.rate) || 0) * (1 + (Number(i.gstRate) || 0) / 100))}</span>
+                  {places.length > 1 && <label><span className={label}>Kahan rakhein</span><select aria-label={`${i.name} jagah`} value={i.locationId} onChange={e => edit(k, { locationId: e.target.value })} className={`${box} max-w-[150px]`}><option value="">Apne aap</option>{places.map(l => <option key={l.id} value={l.id}>{placeName(l, places)}</option>)}</select></label>}
                   <button onClick={() => setOpen(open === k ? null : k)} className="pb-2 text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center">Batch / expiry <ChevronDown size={14} className={open === k ? 'rotate-180' : ''}/></button>
                   <button onClick={() => set({ items: form.items.filter((_, j) => j !== k) })} aria-label={`${i.name} hatayein`} className="pb-2 text-red-500"><Trash2 size={16}/></button>
                 </div>

@@ -48,6 +48,7 @@ const ALL_MENU_ITEMS = [
   { name: 'Auto Order List',    icon: <ShoppingCart size={20}/>,   path: '/order-list',       permKey: null,                 adminOnly: true,  feature: null              },
   { name: 'Reports (CA)',       icon: <BarChart size={20}/>,       path: '/reports',          permKey: 'canViewReports',     adminOnly: true , feature: 'canUseAdvancedReports' },
   { name: 'GST Returns',        icon: <FileText size={20}/>,       path: '/gst-return',       permKey: null,                 adminOnly: true,  feature: null              },
+  { name: 'Saal ka hisaab (ITR)', icon: <BarChart size={20}/>,     path: '/annual-report',    permKey: null,                 adminOnly: true,  feature: null              },
   { name: 'E-Invoice & EWB',    icon: <FileText size={20}/>,       path: '/e-invoice',        permKey: null,                 adminOnly: true,  feature: 'canUseEInvoice'  },
   { name: 'Tally Export',       icon: <FileText size={20}/>,       path: '/tally-export',     permKey: null,                 adminOnly: true,  feature: 'canUseTally'     },
   { name: 'Staff & Salary',     icon: <UserCog size={20}/>,        path: '/employees',        permKey: null,                 adminOnly: true,  feature: null              },

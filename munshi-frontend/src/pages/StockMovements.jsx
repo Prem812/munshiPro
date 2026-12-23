@@ -9,6 +9,9 @@ import {
 } from 'lucide-react';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
+import RackManager from '../components/RackManager';
+import SerialPicker from '../components/SerialPicker';
+import { placeName } from '../utils/places';
 import PurchaseForm from '../components/PurchaseForm';
 import toast from 'react-hot-toast';
 
@@ -26,6 +29,7 @@ const MOVEMENT_TYPES = {
   EXPIRY_WASTE:         { label: 'Expiry / Waste',    color: 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'      },
   MANUAL_ADJUSTMENT:    { label: 'Manual Adjustment', color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'    },
   TRANSFER_IN:          { label: 'Transfer In',       color: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400'      },
+  PURCHASE_CANCEL:      { label: 'Kharid bill hataya', color: 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200' },
   RETURN_TO_SUPPLIER:   { label: 'Supplier ko wapas', color: 'bg-orange-200 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300' },
   CHALLAN_OUT:          { label: 'Challan (maal gaya)', color: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400' },
   CHALLAN_IN:           { label: 'Challan wapas',     color: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400' },
@@ -131,7 +135,7 @@ function StockInModal({ products, locations, onClose, onSuccess, prefill=null })
               <div key={i} className="flex gap-2 items-center">
                 <select value={row.locationId} onChange={e=>setRow(i,'locationId',e.target.value)} className="flex-1 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-400 transition-colors">
                   <option value="">Select location...</option>
-                  {locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
+                  {locations.map(l=><option key={l.id} value={l.id}>{placeName(l,locations)}</option>)}
                 </select>
                 <input type="number" min="0.01" step="0.01" placeholder="Qty" value={row.qty} onChange={e=>setRow(i,'qty',e.target.value)}
                   className="w-24 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-400 transition-colors"/>
@@ -182,10 +186,10 @@ function StockInModal({ products, locations, onClose, onSuccess, prefill=null })
 
 // ─── Stock Out Modal ──────────────────────────────────────────────────────────
 function StockOutModal({ products, locations, onClose, onSuccess }) {
-  const [form, setForm] = useState({productId:'',type:'DAMAGE_WRITEOFF',qty:'',locationId:'',referenceNo:'',batchNo:'',reason:''});
+  const [form, setForm] = useState({productId:'',type:'DAMAGE_WRITEOFF',qty:'',locationId:'',referenceNo:'',batchNo:'',reason:'',serials:[]});
   const [busy, setBusy] = useState(false);
   const sel = products.find(p=>p.id===form.productId);
-  const locOpts = sel?.locations?.length ? sel.locations.map(l=>({id:l.locationId,name:l.location?.name||l.locationId,qty:l.quantity})) : locations.map(l=>({id:l.id,name:l.name,qty:null}));
+  const locOpts = sel?.locations?.length ? sel.locations.map(l=>({id:l.locationId,name:placeName(l,locations),qty:l.quantity})) : locations.map(l=>({id:l.id,name:placeName(l,locations),qty:null}));
   const locAvail = locOpts.find(l=>l.id===form.locationId)?.qty;
   const set = (f,v) => setForm(x=>({...x,[f]:v}));
 
@@ -193,7 +197,7 @@ function StockOutModal({ products, locations, onClose, onSuccess }) {
     if (!form.productId||!form.qty||!form.locationId) return toast.error('Product, quantity and location required');
     setBusy(true);
     try {
-      await api.post(`/products/${form.productId}/stock-out`,{type:form.type,qty:parseFloat(form.qty),locationId:form.locationId,referenceNo:form.referenceNo||undefined,batchNo:form.batchNo||undefined,reason:form.reason||undefined});
+      await api.post(`/products/${form.productId}/stock-out`,{type:form.type,qty:parseFloat(form.qty),locationId:form.locationId,referenceNo:form.referenceNo||undefined,batchNo:form.batchNo||undefined,reason:form.reason||undefined,serials:form.serials.length?form.serials:undefined});
       toast.success('Stock out recorded!'); onSuccess();
     } catch(e){ toast.error(e?.response?.data?.message||'Failed'); } finally { setBusy(false); }
   };
@@ -203,10 +207,11 @@ function StockOutModal({ products, locations, onClose, onSuccess }) {
       <div className="space-y-4 transition-colors">
         <div>
           <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1 transition-colors">Product *</label>
-          <select value={form.productId} onChange={e=>setForm(x=>({...x,productId:e.target.value,locationId:''}))} className="w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-red-400 transition-colors">
+          <select value={form.productId} onChange={e=>setForm(x=>({...x,productId:e.target.value,locationId:'',serials:[]}))} className="w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-red-400 transition-colors">
             <option value="">Select product...</option>
             {products.map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?` (${p.sku})`:''} — {p.stock} {p.unit}</option>)}
           </select>
+          {sel?.trackSerial && <SerialPicker productId={sel.id} name={sel.name} need={Number(form.qty)||0} value={form.serials} onChange={v=>set('serials',v)}/>}
           {sel && <p className="text-xs mt-0.5 transition-colors">Available: <strong className={sel.stock===0?'text-red-600 dark:text-red-400':'text-slate-700 dark:text-slate-300'}>{sel.stock} {sel.unit}</strong></p>}
         </div>
         <div>
@@ -275,7 +280,7 @@ function TransferModal({ products, locations, onClose, onSuccess }) {
             <p className="font-semibold text-slate-700 dark:text-slate-300 mb-1 transition-colors">Stock by location:</p>
             {sel.locations.map(l=>(
               <div key={l.locationId} className="flex justify-between">
-                <span className="flex items-center gap-1"><MapPin size={10}/>{l.location?.name||l.locationId}</span>
+                <span className="flex items-center gap-1"><MapPin size={10}/>{placeName(l,locations)}</span>
                 <span className="font-semibold">{l.quantity} {sel.unit}</span>
               </div>
             ))}
@@ -286,7 +291,7 @@ function TransferModal({ products, locations, onClose, onSuccess }) {
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1 transition-colors">From *</label>
             <select value={form.fromLocationId} onChange={e=>set('fromLocationId',e.target.value)} className="w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-violet-400 transition-colors">
               <option value="">From...</option>
-              {locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
+              {locations.map(l=><option key={l.id} value={l.id}>{placeName(l,locations)}</option>)}
             </select>
             {fromAvail!==undefined&&<p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 transition-colors">Available: {fromAvail}</p>}
           </div>
@@ -294,7 +299,7 @@ function TransferModal({ products, locations, onClose, onSuccess }) {
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1 transition-colors">To *</label>
             <select value={form.toLocationId} onChange={e=>set('toLocationId',e.target.value)} className="w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-violet-400 transition-colors">
               <option value="">To...</option>
-              {locations.filter(l=>l.id!==form.fromLocationId).map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
+              {locations.filter(l=>l.id!==form.fromLocationId).map(l=><option key={l.id} value={l.id}>{placeName(l,locations)}</option>)}
             </select>
           </div>
         </div>
@@ -368,7 +373,7 @@ function BatchRestockModal({ selectedProducts, locations, onClose, onSuccess }) 
                     <div key={ri} className="flex gap-2 items-center">
                       <select value={row.locationId} onChange={e=>setR(i,ri,'locationId',e.target.value)} className="flex-1 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-400 transition-colors">
                         <option value="">Select location...</option>
-                        {locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
+                        {locations.map(l=><option key={l.id} value={l.id}>{placeName(l,locations)}</option>)}
                       </select>
                       <input type="number" min="0" step="0.01" placeholder="Qty" value={row.qty} onChange={e=>setR(i,ri,'qty',e.target.value)} className="w-20 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1.5 text-xs text-center outline-none focus:ring-2 focus:ring-emerald-400 transition-colors"/>
                       {entry.rows.length>1&&<button onClick={()=>remR(i,ri)} className="p-1 text-slate-400 hover:text-red-500 dark:hover:text-red-400 rounded hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"><Minus size={12}/></button>}
@@ -704,7 +709,7 @@ export default function StockMovements() {
             {label:'Today In',    val:fmt(summary.today?.in||0),   sub:`${summary.today?.inCount||0} entries`,  bg:'bg-emerald-100 dark:bg-emerald-900/30',ic:'text-emerald-600 dark:text-emerald-400',vt:'text-emerald-700 dark:text-emerald-400', Icon:ArrowDownCircle},
             {label:'Today Out',   val:fmt(summary.today?.out||0),   sub:`${summary.today?.outCount||0} entries`, bg:'bg-red-100 dark:bg-red-900/30',    ic:'text-red-600 dark:text-red-400',    vt:'text-red-700 dark:text-red-400',     Icon:ArrowUpCircle},
             {label:'Low Stock',   val:lowStock.length||'—',         sub:'Click to restock →',                    bg:'bg-amber-100 dark:bg-amber-900/30',  ic:'text-amber-600 dark:text-amber-400',  vt:'text-amber-700 dark:text-amber-400',   Icon:AlertTriangle, click:()=>setTab('alerts')},
-            {label:'Week In',     val:fmt(summary.week?.in||0),     sub:`Out: −${fmt(summary.week?.out||0)}`,    bg:'bg-indigo-100 dark:bg-indigo-900/30', ic:'text-indigo-600 dark:text-indigo-400', vt:'text-indigo-700 dark:text-indigo-400',  Icon:IndianRupee},
+            {label:'Is mahine andar', val:fmt(summary.thisMonth?.in||0), sub:`Bahar: −${fmt(summary.thisMonth?.out||0)}`,    bg:'bg-indigo-100 dark:bg-indigo-900/30', ic:'text-indigo-600 dark:text-indigo-400', vt:'text-indigo-700 dark:text-indigo-400',  Icon:IndianRupee},
           ].map((s,i)=>(
             <div key={i} onClick={s.click} className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 p-4 shadow-sm transition-colors ${s.click?'cursor-pointer hover:shadow-md':''}`}>
               <div className="flex items-center gap-2 mb-1.5 transition-colors">
@@ -726,6 +731,7 @@ export default function StockMovements() {
           {id:'orders',    label:'Orders',            Icon:ShoppingCart, badge:orders.length},
           {id:'purchases', label:'Purchases',         Icon:Truck},
           {id:'valuation', label:'Valuation',         Icon:IndianRupee},
+          {id:'racks',     label:'Rack / jagah',      Icon:MapPin},
         ].map(t=>(
           <button key={t.id} onClick={()=>setTab(t.id)}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap ${tab===t.id?'bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-sm':'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'}`}>
@@ -734,6 +740,8 @@ export default function StockMovements() {
           </button>
         ))}
       </div>
+
+      {tab==='racks' && <RackManager locations={locations} products={products} onChange={fetchBase}/>}
 
       {/* ══════════ MOVEMENT LOG ══════════ */}
       {tab==='movements' && (

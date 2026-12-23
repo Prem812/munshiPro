@@ -6,6 +6,8 @@ import {
   Hash, Calendar, Package, Send,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { getUser } from '../utils/session';
+import { ewayLimit } from '../utils/gst';
 import api  from '../api/axiosConfig';
 
 const fmt  = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}`;
@@ -125,11 +127,11 @@ export default function EInvoice() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
           <div className="flex items-start gap-2">
             <span className="mt-0.5 text-indigo-500 dark:text-indigo-400">●</span>
-            <span><strong>E-Invoice (IRN):</strong> B2B invoices ke liye — jab buyer ke paas GSTIN ho. 5 crore+ turnover pe mandatory.</span>
+            <span><strong>E-Invoice (IRN):</strong> B2B invoices ke liye — jab buyer ke paas GSTIN ho. 5 crore+ turnover pe mandatory. Bill par IRN aur QR chhapna zaroori hai.</span>
           </div>
           <div className="flex items-start gap-2">
             <span className="mt-0.5 text-indigo-500 dark:text-indigo-400">●</span>
-            <span><strong>E-Way Bill:</strong> ₹50,000+ ke goods transport ke liye. Vehicle number + transporter details chahiye.</span>
+            <span><strong>E-Way Bill:</strong> Doosre state me ₹50,000 se zyada ka maal. Apne state me seema alag ho sakti hai (MP me ₹1 lakh). Vehicle number + transporter details chahiye.</span>
           </div>
         </div>
       </div>
@@ -171,7 +173,7 @@ export default function EInvoice() {
                 const hasIRN    = !!(inv.irn);
                 const hasEWB    = !!(inv.eWayBillNo);
                 const isB2B     = !!(inv.party?.gstin || inv.partyGstin);
-                const isHighVal = Number(inv.grandTotal) > 50000;
+                const isHighVal = Number(inv.grandTotal) > (inv.isInterState ? 50000 : ewayLimit(getUser().state));
 
                 return (
                   <div key={inv.id} onClick={() => loadGstStatus(inv)} className={`px-4 py-3 border-b border-slate-50 dark:border-slate-800/50 cursor-pointer transition-colors ${selectedInv?.id === inv.id ? 'bg-indigo-50 dark:bg-indigo-900/30 border-l-2 border-l-indigo-500' : 'hover:bg-slate-50 dark:hover:bg-slate-800/30 border-l-2 border-l-transparent'}`} >
@@ -230,12 +232,12 @@ export default function EInvoice() {
                   <div><span className="text-slate-400 dark:text-slate-500 transition-colors">Amount:</span> {fmt(gstStatus.invoice?.grandTotal)}</div>
                   <div><span className="text-slate-400 dark:text-slate-500 transition-colors">E-Invoice eligible:</span>
                     <span className={`ml-1 font-bold ${gstStatus.isEligible?.eInvoice ? 'text-green-600 dark:text-green-400' : 'text-slate-400 dark:text-slate-500'} transition-colors`}>
-                      {gstStatus.isEligible?.eInvoice ? 'Haan (B2B)' : 'Nahi (B2C)'}
+                      {gstStatus.isEligible?.eInvoice ? 'Haan (B2B)' : 'Nahi'}
                     </span>
                   </div>
                   <div><span className="text-slate-400 dark:text-slate-500 transition-colors">E-Way Bill eligible:</span>
                     <span className={`ml-1 font-bold ${gstStatus.isEligible?.eWayBill ? 'text-green-600 dark:text-green-400' : 'text-slate-400 dark:text-slate-500'} transition-colors`}>
-                      {gstStatus.isEligible?.eWayBill ? 'Haan (>50k)' : 'Nahi (<50k)'}
+                      {gstStatus.isEligible?.eWayBill ? `Haan (₹${gstStatus.isEligible.eWayLimit.toLocaleString('en-IN')} se zyada)` : `Nahi (seema ₹${Number(gstStatus.isEligible?.eWayLimit || 50000).toLocaleString('en-IN')})`}
                     </span>
                   </div>
                 </div>
@@ -267,7 +269,7 @@ export default function EInvoice() {
                     <div className="space-y-3">
                       {!gstStatus.isEligible?.eInvoice && (
                         <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl p-3 text-xs text-amber-700 dark:text-amber-400 transition-colors">
-                          Ye B2C invoice hai — E-Invoice sirf B2B (GSTIN wale buyers) ke liye hoti hai.
+                          E-invoice sirf GSTIN wale customer ke tax invoice ka hota hai.
                         </div>
                       )}
 
@@ -279,7 +281,7 @@ export default function EInvoice() {
                       </button>
 
                       <p className="text-xs text-slate-500 dark:text-slate-400">1. JSON download karein. 2. <a className="underline font-bold" href="https://einvoice1.gst.gov.in" target="_blank" rel="noreferrer">einvoice1.gst.gov.in</a> par Bulk Upload karein. 3. Portal se mila IRN neeche save karein.</p>
-                      <PortalNumber key={`irn-${selectedInv.id}`} fields={[['irn', 'IRN (64 akshar)'], ['ackNo', 'Ack number'], ['ackDate', 'Ack date', 'date']]} onSave={b => api.put(`/gst-return/e-invoice/${selectedInv.id}`, b)} onDone={() => loadGstStatus(selectedInv)}/>
+                      <PortalNumber key={`irn-${selectedInv.id}`} fields={[['irn', 'IRN (64 akshar)'], ['ackNo', 'Ack number'], ['ackDate', 'Ack date', 'date'], ['signedQr', 'Signed QR ka text (portal ki file se)']]} onSave={b => api.put(`/gst-return/e-invoice/${selectedInv.id}`, b)} onDone={() => loadGstStatus(selectedInv)}/>
                     </div>
                   )}
                 </div>

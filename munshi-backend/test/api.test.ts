@@ -363,6 +363,7 @@ describe.skipIf(!DB)('server', () => {
       const a = await get(); expect(a.trading).toMatchObject({ opening: 800, purchases: 10000, purchasesWithoutBill: 0, sales: 3000, returns: 300, turnover: 2700, closing: 9100, grossProfit: 1000, stockLost: 100 }); expect(a.netProfit).toBe(500);
       expect(a.gst).toMatchObject({ output: 486, input: 1800 }); expect(a.receipts).toMatchObject({ CASH: 540 - 354, UPI: 3000 }); expect(a.bigCash).toHaveLength(1); expect(a.presumptive.section).toBe('58');
       await ok(F, 'POST', `/products/${p.id}/stock-in`, { type: 'PURCHASE_INWARD', qty: 1, unitCost: 100, locationId: loc }); const b = await get(); expect(b.trading.purchasesWithoutBill).toBe(100); expect(b.netProfit).toBe(500);
+      await ok(F, 'POST', '/challans', bill([{ productId: p.id, quantity: 5 }])); expect((await get()).netProfit).toBe(500);   // goods on a challan are still ours
       await no(400, F, 'GET', '/reports/annual?fy=2090');
     });
   });

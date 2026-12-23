@@ -13,19 +13,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png" />
 
     <!-- Dark mode flash prevention — must run BEFORE React renders -->
-    <script>
-      (function() {
-        try {
-          var dark = localStorage.getItem('munshi_dark_mode');
-          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (dark === 'true' || (dark === null && prefersDark)) {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
-          }
-        } catch(e) {}
-      })();
-    </script>
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

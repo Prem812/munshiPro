@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FileText, Printer, Search, ShoppingCart, RefreshCw, Check, X } from 'lucide-react';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
+import InvoicePrint from '../components/InvoicePrint';
 import toast from 'react-hot-toast';
 
 function ReorderModal({ invoice, onClose, onConfirm, loading }) {
@@ -60,6 +61,7 @@ const CustomerBills = () => {
   const [invoices,    setInvoices]    = useState([]);
   const [loading,     setLoading]     = useState(true);
   const [searchTerm,  setSearchTerm]  = useState('');
+  const [printInv,    setPrintInv]    = useState(null);
   const [reorderInv,  setReorderInv]  = useState(null);  
   const [reordering,  setReordering]  = useState(false);
   const [reordered,   setReordered]   = useState({});    
@@ -108,133 +110,6 @@ const CustomerBills = () => {
     } finally {
       setReordering(false);
     }
-  };
-
-  const handlePrint = (invoice) => {
-    const printWindow   = window.open('', '_blank');
-    const firmName      = invoice.admin?.firmName  || 'STORE';
-    const adminState    = invoice.admin?.state     || '';
-    const adminGstin    = invoice.admin?.gstin     || 'N/A';
-    const adminPhone    = invoice.admin?.mobile    || '';
-    const customerName  = invoice.partyName || invoice.party?.name || 'Customer';
-    const customerPhone = invoice.party?.mobile   || '';
-    const customerGstin = invoice.party?.gstin    || '';
-    const customerFirm  = invoice.party?.firmName || '';
-    const isB2B         = !!customerGstin;
-    const hasIgst       = (invoice.totalIgst || 0) > 0;
-    const totalCgst     = Number(invoice.totalCgst || 0);
-    const totalSgst     = Number(invoice.totalSgst || 0);
-    const totalIgst     = Number(invoice.totalIgst || 0);
-
-    const itemsHtml = (invoice.items || []).map(item => {
-      const productName = item.product?.name || item.name || 'Item';
-      const gstRate     = item.product?.gstRate || 0;
-      const qty         = Number(item.quantity || item.qty || 0);
-      const rate        = Number(item.rate || 0);
-      const gstAmt      = Number(item.cgstAmt||0) + Number(item.sgstAmt||0) + Number(item.igstAmt||0);
-      const total       = Number(item.total || 0);
-      const taxLabel    = hasIgst ? `IGST @${gstRate}%` : `CGST ${gstRate/2}%+SGST ${gstRate/2}%`;
-      return `<tr class="item-row">
-        <td style="padding:5px 2px;vertical-align:top;">
-          <div style="font-weight:700;">${productName}</div>
-          ${gstRate>0?`<div style="font-size:9px;color:#666;">${taxLabel}: +₹${gstAmt.toFixed(2)}</div>`:''}
-        </td>
-        <td style="padding:5px 2px;text-align:center;vertical-align:top;">${qty}</td>
-        <td style="padding:5px 2px;text-align:right;vertical-align:top;font-weight:600;">₹${total.toFixed(2)}</td>
-      </tr>`;
-    }).join('');
-
-    const taxSummaryHtml = hasIgst
-      ? `<div class="total-row"><span>IGST</span><span>₹${totalIgst.toFixed(2)}</span></div>`
-      : `<div class="total-row"><span>CGST</span><span>₹${totalCgst.toFixed(2)}</span></div>
-         <div class="total-row"><span>SGST</span><span>₹${totalSgst.toFixed(2)}</span></div>`;
-    const discountHtml = (invoice.discount||0)>0
-      ? `<div class="total-row" style="color:#e53e3e;"><span>Discount</span><span>- ₹${Number(invoice.discount).toFixed(2)}</span></div>` : '';
-    const dueHtml = (invoice.dueAmount||0)>0
-      ? `<div class="total-row" style="color:#e53e3e;font-weight:700;"><span>Due Amount</span><span>₹${Number(invoice.dueAmount).toFixed(2)}</span></div>` : '';
-    const billType = isB2B ? 'TAX INVOICE (B2B)' : 'RETAIL INVOICE (B2C)';
-
-    const htmlContent = `
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <title>Invoice ${invoice.invoiceNumber}</title>
-        <style>
-          *{margin:0;padding:0;box-sizing:border-box;}
-          body{font-family:'Courier New',Courier,monospace;font-size:11px;background:#fff;color:#000;display:flex;justify-content:center;padding:8px;}
-          .receipt{width:72mm;max-width:72mm;line-height:1.45;}
-          .inv-banner{background:#1a1a1a;color:#fff;padding:6px 8px;border-radius:4px 4px 0 0;text-align:center;}
-          .inv-number{font-size:14px;font-weight:800;letter-spacing:1px;}
-          .inv-date{font-size:9px;color:#aaa;margin-top:2px;}
-          .bill-type{font-size:9px;color:#86efac;margin-top:2px;letter-spacing:1px;}
-          .parties{display:grid;grid-template-columns:1fr 1fr;border:1px solid #000;border-top:none;margin-bottom:6px;}
-          .party-box{padding:5px 6px;font-size:10px;}
-          .party-box:first-child{border-right:1px solid #000;}
-          .party-label{font-size:8px;font-weight:800;text-transform:uppercase;color:#555;margin-bottom:3px;letter-spacing:1px;}
-          .party-name{font-weight:800;font-size:11px;}
-          .party-sub{font-size:9px;color:#444;margin-top:2px;line-height:1.4;}
-          .dash{border-top:1px dashed #000;margin:5px 0;}
-          .solid{border-top:1px solid #000;margin:5px 0;}
-          table{width:100%;border-collapse:collapse;font-size:10px;}
-          th{border-bottom:1px solid #000;padding:3px 2px;text-align:left;font-size:9px;font-weight:800;text-transform:uppercase;}
-          th:nth-child(2){text-align:center;}th:nth-child(3){text-align:right;}
-          .item-row td{border-bottom:1px dashed #ddd;}
-          .totals{font-size:10px;margin-top:4px;}
-          .total-row{display:flex;justify-content:space-between;padding:2px 0;}
-          .grand-total-row{display:flex;justify-content:space-between;font-size:14px;font-weight:800;padding:5px 0 3px;}
-          @media print{body{padding:0;}@page{margin:2mm;size:80mm auto;}}
-        </style>
-      </head>
-      <body>
-        <div class="receipt">
-          <div class="inv-banner">
-            <div class="inv-number">#${invoice.invoiceNumber}</div>
-            <div class="inv-date">${new Date(invoice.date).toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</div>
-            <div class="bill-type">${billType}</div>
-          </div>
-          <div class="parties">
-            <div class="party-box">
-              <div class="party-label">From (Seller)</div>
-              <div class="party-name">${firmName}</div>
-              <div class="party-sub">${adminState?adminState+'<br/>':''}${adminPhone?'Ph: '+adminPhone+'<br/>':''}GSTIN: ${adminGstin}</div>
-            </div>
-            <div class="party-box" style="background:#f9f9f9;">
-              <div class="party-label">Billed To</div>
-              <div class="party-name">${isB2B?(customerFirm||customerName):customerName}</div>
-              <div class="party-sub">${isB2B&&customerFirm?customerName+'<br/>':''}${customerPhone?'Ph: '+customerPhone+'<br/>':''}${isB2B?'GSTIN: '+customerGstin:''}</div>
-            </div>
-          </div>
-          <table>
-            <thead><tr>
-              <th style="width:55%">Item</th>
-              <th style="width:10%;text-align:center;">Qty</th>
-              <th style="width:35%;text-align:right;">Total</th>
-            </tr></thead>
-            <tbody>${itemsHtml}</tbody>
-          </table>
-          <div class="solid"></div>
-          <div class="totals">
-            <div class="total-row"><span>Taxable Amount</span><span>₹${Number(invoice.totalTaxable||0).toFixed(2)}</span></div>
-            ${taxSummaryHtml}
-            ${discountHtml}
-          </div>
-          <div class="solid"></div>
-          <div class="grand-total-row"><span>GRAND TOTAL</span><span>₹${Number(invoice.grandTotal||0).toFixed(2)}</span></div>
-          <div class="totals">
-            <div class="total-row" style="color:#166534;"><span>Paid</span><span>₹${Number(invoice.paidAmount||0).toFixed(2)}</span></div>
-            ${dueHtml}
-          </div>
-          <div class="dash"></div>
-          <div style="text-align:center;font-size:10px;margin-top:4px;">
-            <div>Thank you for shopping with us!</div><div>Visit Again</div>
-            <div style="font-size:8px;color:#888;margin-top:3px;">Powered by munshiPro</div>
-          </div>
-        </div>
-        <script>window.onload=()=>{window.print();}</script>
-      </body>
-    </html>`;
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
   };
 
   const filteredInvoices = invoices.filter(inv =>
@@ -312,7 +187,7 @@ const CustomerBills = () => {
                     </td>
                     <td className="p-5">
                       <div className="flex items-center justify-center gap-2">
-                        <button onClick={() => handlePrint(inv)} className="p-2.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white transition-all" title="Print bill">
+                        <button aria-label="Bill dekhein" onClick={() => setPrintInv(inv)} className="p-2.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white transition-all" title="Print bill">
                           <Printer size={16}/>
                         </button>
                         {hasItems && (
@@ -335,6 +210,7 @@ const CustomerBills = () => {
           </table>
         </div>
       </div>
+      {printInv && <InvoicePrint invoice={printInv} shop={printInv.admin || {}} onClose={() => setPrintInv(null)}/>}
       {reorderInv && (
         <ReorderModal invoice={reorderInv} loading={reordering} onClose={() => setReorderInv(null)} onConfirm={handleReorder} />
       )}

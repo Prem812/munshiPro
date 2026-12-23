@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Truck, Plus, Save, Search, X, Trash2, Edit2, Box, Eye, CreditCard, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { getUser } from '../utils/session';
 import { toList } from '../utils/list';
 import PurchaseForm from '../components/PurchaseForm';
 import PurchaseReturn from '../components/PurchaseReturn';
@@ -18,6 +19,7 @@ const Purchases = () => {
   const [showPendingModal, setShowPendingModal] = useState(false);
   const [viewBill, setViewBill] = useState(null); // 🔥 NAYA: Bill dekhne ke liye
 
+  const isOwner = getUser().role === 'ADMIN';
   // Forms
   const [newSupplier, setNewSupplier] = useState({ id: null, name: '', mobile: '', email: '', gstin: '' });
   const [billForm, setBillForm] = useState({ id: null, invoiceNumber: '', supplierId: '', paidAmount: 0, items: [], orderListIds: [] });
@@ -73,11 +75,15 @@ const Purchases = () => {
   const handlePayment = async () => {
     if (!paymentForm.amount || paymentForm.amount <= 0) return toast.error("Enter valid amount");
     try {
-      await api.post(`/purchases/suppliers/${selectedLedger.id}/payment`, paymentForm);
-      toast.success("Payment recorded!");
+      const { data } = await api.post(`/purchases/suppliers/${selectedLedger.id}/payment`, paymentForm);
+      toast.success("Payment recorded!"); if (data.warning) toast(data.warning, { icon: '⚠️', duration: 9000 });
       setPaymentForm({ amount: '', paymentMode: 'CASH', remarks: '' });
-      openLedger(selectedLedger.id); 
-    } catch (e) { toast.error("Payment failed"); }
+      openLedger(selectedLedger.id); fetchData();
+    } catch (e) { toast.error(e.response?.data?.message || "Payment failed"); }
+  };
+  const dropPayment = async (p) => {
+    if (!window.confirm(`₹${p.amount} ki payment entry galat hai? Hatayein?`)) return;
+    try { toast.success((await api.delete(`/purchases/payments/${p.id}`)).data.message); openLedger(selectedLedger.id); fetchData(); } catch (e) { toast.error(e.response?.data?.message || 'Nahi hata'); }
   };
 
   // 🔥 BILLING & INWARDING 🔥
@@ -143,6 +149,7 @@ const Purchases = () => {
                 <button onClick={(e) => {e.stopPropagation(); setNewSupplier(s); setShowSupplierModal(true);}} className="text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 p-1 bg-blue-50 dark:bg-blue-900/30 rounded transition-colors"><Edit2 size={12}/></button>
               </div>
               {s.balance > 0 && <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-1">Dena hai ₹{s.balance.toLocaleString('en-IN')}</p>}
+              {!s.gstin && <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">GSTIN nahi hai: input credit nahi milega</p>}
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 transition-colors">{s.mobile} {s.email && `| ${s.email}`}</p>
             </div>
           ))}
@@ -198,7 +205,7 @@ const Purchases = () => {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 transition-colors">
                   {viewBill.items.map(item => (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
-                      <td className="p-3 font-bold text-slate-700 dark:text-slate-200 transition-colors">{item.product?.name || 'Unknown Item'}{(item.batchNo || item.expiryDate || item.returnedQty > 0) && <p className="text-xs font-normal text-slate-500 dark:text-slate-400">{[item.batchNo && `Batch ${item.batchNo}`, item.expiryDate && `Exp ${item.expiryDate.slice(0, 10)}`, item.returnedQty > 0 && `${item.returnedQty} wapas`].filter(Boolean).join(' · ')}</p>}</td>
+                      <td className="p-3 font-bold text-slate-700 dark:text-slate-200 transition-colors">{item.product?.name || 'Unknown Item'}{(item.locationName || item.batchNo || item.expiryDate || item.returnedQty > 0) && <p className="text-xs font-normal text-slate-500 dark:text-slate-400">{[item.locationName && `Jagah: ${item.locationName}`, item.batchNo && `Batch ${item.batchNo}`, item.expiryDate && `Exp ${item.expiryDate.slice(0, 10)}`, item.returnedQty > 0 && `${item.returnedQty} wapas`].filter(Boolean).join(' · ')}</p>}</td>
                       <td className="p-3 text-center text-slate-800 dark:text-slate-300 transition-colors">{item.quantity}</td>
                       <td className="p-3 text-right text-slate-800 dark:text-slate-300 transition-colors">₹{item.rate.toFixed(2)}</td>
                       <td className="p-3 text-right font-bold text-emerald-600 dark:text-emerald-400 transition-colors">₹{item.total.toFixed(2)}</td>
@@ -284,7 +291,7 @@ const Purchases = () => {
                          <p className="font-bold text-emerald-700 dark:text-emerald-500 text-lg transition-colors">₹{pay.amount.toFixed(2)} <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded ml-1 transition-colors">{pay.paymentMode}</span></p>
                          {pay.remarks && <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 italic transition-colors">"{pay.remarks}"</p>}
                        </div>
-                       <span className="text-xs font-bold text-slate-400 dark:text-slate-500 transition-colors">{new Date(pay.createdAt).toLocaleDateString()}</span>
+                       <span className="text-xs font-bold text-slate-400 dark:text-slate-500 transition-colors">{new Date(pay.createdAt).toLocaleDateString('en-IN')}{!pay.purchaseId && isOwner && <button onClick={() => dropPayment(pay)} aria-label={`₹${pay.amount} entry hatayein`} className="ml-2 text-red-500 align-middle"><Trash2 size={14}/></button>}</span>
                      </div>
                    ))
                   }

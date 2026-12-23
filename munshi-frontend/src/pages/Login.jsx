@@ -1,10 +1,12 @@
 // src/pages/Login.jsx — REPLACE EXISTING with dark mode support
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Package2, RefreshCw, ArrowRight, Smartphone } from 'lucide-react';
+import { Eye, EyeOff, Package2, RefreshCw, ArrowRight, Smartphone, Fingerprint } from 'lucide-react';
 import api from '../api/axiosConfig';
 import { clearSession, getToken, homePath, setSession } from '../utils/session';
 import toast from 'react-hot-toast';
+import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
+import { faceError } from '../components/FaceLogin';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -40,8 +42,7 @@ export default function Login() {
       const { data } = await api.post('/auth/login', { mobile, password });
       if (data.access_token) {
         finishLogin(data);
-      } else if (data.requiresOtp || data.hasFaceId) {
-        // Face ID has no screen in this app, so those accounts verify by OTP too
+      } else if (data.requiresOtp) {
         setOtp(['','','','','','']);
         setStep('otp');
         setOtpTimer(120);
@@ -54,6 +55,15 @@ export default function Login() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const faceLogin = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.post('/auth/passkeys/login/options');
+      const response = await startAuthentication({ optionsJSON: data.options });
+      finishLogin((await api.post('/auth/passkeys/login/verify', { requestId: data.requestId, response })).data);
+    } catch (e) { toast.error(faceError(e), { duration: 6000 }); } finally { setLoading(false); }
   };
 
   // `digits` is passed in by auto-submit: state is not updated yet at that moment
@@ -165,6 +175,7 @@ export default function Login() {
                 {loading ? <RefreshCw size={16} className="animate-spin"/> : <ArrowRight size={16}/>}
                 {loading ? 'Logging in...' : 'Login'}
               </button>
+              {browserSupportsWebAuthn() && <button type="button" onClick={faceLogin} disabled={loading} className="w-full border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"><Fingerprint size={17}/> Face / fingerprint se login</button>}
             </form>
           )}
 

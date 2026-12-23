@@ -29,7 +29,9 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/munshi_test npm test
 ## Server par
 
 - Build `npm install && npm run build`, start `npm run db:migrate && npm start`.
-- `CORS_ORIGIN` me frontend ka address, `TRUST_PROXY=1` agar aage nginx/Render hai.
+- `CORS_ORIGIN` me frontend ka address (zaroori), `TRUST_PROXY=1` agar aage nginx/Render hai.
+- Face/fingerprint login ke liye app **https** par honi chahiye (localhost chhod kar). Domain badla to sabko device dobara jodna padega.
+- Naya version aane par: `npm install && npm run build && npm run db:migrate`.
 - **Ek hi instance** chalayein: chat aur login ki rate limit memory me rehti hai.
 - `APP_SECRET` kho gaya to dukaanon ki Razorpay/WhatsApp key dobara daalni padegi. Ise database se alag sambhalein.
 

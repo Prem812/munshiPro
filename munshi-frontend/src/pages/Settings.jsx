@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { clearSession, takeOldShopAddress } from '../utils/session';
 import { localDate } from '../utils/date';
+import FaceLogin from '../components/FaceLogin';
 import { checkGstin } from '../utils/gst';
 
 const INDIA_STATES = [
@@ -278,6 +279,7 @@ const Settings = () => {
     setIsSaving(true);
     try {
       await api.put('/settings/profile', profile);
+      const { data: me } = await api.get('/auth/profile'); localStorage.setItem('munshi_user', JSON.stringify({ ...getUser(), ...me }));   // bills on this device follow at once
       toast.success('Business Profile Updated!');
     } catch (e) { toast.error(e.response?.data?.message || 'Failed to update profile'); }
     finally { setIsSaving(false); }
@@ -413,6 +415,15 @@ const Settings = () => {
                   </select>
                 </div>
               </div>
+              {profile.gstin ? (
+                <div>
+                  <label htmlFor="gst-scheme" className="text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5 block">GST scheme</label>
+                  <select id="gst-scheme" value={profile.gstScheme || 'REGULAR'} onChange={e => setProfile({ ...profile, gstScheme: e.target.value })} className="w-full md:w-1/2 p-2.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-lg text-sm">
+                    <option value="REGULAR">Regular: bill par GST, GSTR-1 aur 3B</option><option value="COMPOSITION">Composition: GST nahi le sakte, bill of supply, CMP-08</option>
+                  </select>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Wahi chunein jo GST portal par hai. Badalne ka asar sirf naye bill par hoga.</p>
+                </div>
+              ) : <p className="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">GSTIN khaali hai, isliye bill par GST nahi lagega. Bina GSTIN GST lena kanoonan mana hai.</p>}
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-end transition-colors">
                 <button disabled={isSaving} onClick={handleSaveProfile}
                   className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-xl font-bold flex items-center gap-2 shadow-md disabled:opacity-70 text-sm transition-colors border border-transparent dark:border-blue-500">
@@ -711,6 +722,8 @@ const Settings = () => {
                 <button onClick={downloadBackup} className="bg-slate-800 dark:bg-slate-700 text-white font-bold text-sm px-4 py-2.5 rounded-lg">Backup download karein</button>
               </div>
 
+              <FaceLogin/>
+
               {/* ── Change Password ─────────────────────────────────────── */}
               <div>
                 <h3 className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 mb-4 transition-colors"><Lock size={17}/> Change Password</h3>
@@ -734,29 +747,11 @@ const Settings = () => {
                 </div>
               </div>
 
-              {/* ── Single-Device Info Box ──────────────────────────────── */}
-              <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/50 rounded-2xl p-5 flex gap-3 transition-colors">
-                <AlertTriangle size={16} className="text-amber-500 dark:text-amber-400 shrink-0 mt-0.5 transition-colors"/>
-                <div>
-                  <p className="font-black text-amber-800 dark:text-amber-400 text-sm transition-colors">Single-Device Login Enforced</p>
-                  <p className="text-amber-700 dark:text-amber-300 text-xs mt-1 leading-relaxed transition-colors">
-                    munshiPro allows only <strong>one active session per admin at a time</strong>. If you login from another device,
-                    the previous session is automatically invalidated. Use <em className="dark:text-amber-200">"Terminate All Other Sessions"</em> above
-                    if you believe an unauthorized device has your session.
-                  </p>
-                  <p className="text-amber-600 dark:text-amber-400 text-xs mt-2 transition-colors">
-                    <strong className="dark:text-amber-300">Coming soon:</strong> You will be able to whitelist specific IP addresses from your admin panel 
-                    so only those devices can login to your account (e.g. your shop's fixed IP).
-                  </p>
-                </div>
-              </div>
-
-              {/* ── Single-Device Info ─────────────────── */}
-              <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/50 rounded-2xl p-4 flex gap-3 transition-colors">
-                <AlertTriangle size={15} className="text-amber-500 dark:text-amber-400 shrink-0 mt-0.5 transition-colors"/>
-                <p className="text-amber-700 dark:text-amber-300 text-xs leading-relaxed transition-colors">
-                  <strong className="text-amber-800 dark:text-amber-400 transition-colors">Single-Device Login Enforced —</strong> sirf ek device pe ek waqt login ho sakta hai.
-                  Naye device se login karne par purana session automatically khatam ho jata hai.
+              {/* What is really true: several devices may be logged in at once */}
+              <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/50 rounded-2xl p-4 flex gap-3">
+                <AlertTriangle size={15} className="text-amber-500 dark:text-amber-400 shrink-0 mt-0.5"/>
+                <p className="text-amber-800 dark:text-amber-300 text-xs leading-relaxed">
+                  {sessionInfo?.otherSessions > 0 ? <><b>{sessionInfo.otherSessions} aur device par bhi login hai.</b> Pehchaan ka nahi hai to upar "Terminate All Other Sessions" dabayein aur password badlein.</> : 'Abhi sirf isi device par login hai.'} Counter aur phone dono saath chal sakte hain. Sirf dukaan ke internet se login chahiye to neeche IP list banayein.
                 </p>
               </div>
 

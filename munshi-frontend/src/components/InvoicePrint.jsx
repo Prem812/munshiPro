@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, MessageCircle, Printer, Receipt, X } from 'lucide-react';
-import { amountInWords, hsnSummary, stateCode } from '../utils/gst';
+import { amountInWords, hsnSummary, stateCode, stateTax } from '../utils/gst';
+import Qr from './Qr';
 
 const money = (n) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -13,13 +14,26 @@ const A4_THEMES = {
   LATEST:  { accent: '#047857', font: 'Inter, Arial, sans-serif' },
 };
 
-const docTitle = (inv) => inv.isCreditNote ? 'CREDIT NOTE' : inv.kind === 'QT' ? 'QUOTATION' : inv.kind === 'DC' ? 'DELIVERY CHALLAN' : inv.isEstimate ? 'ESTIMATE' : inv.invoiceNumber === 'SYNC-PENDING' ? 'PROVISIONAL BILL' : 'TAX INVOICE';
+// Rules 46, 46A and 49: a bill without GST may not be called a tax invoice
+const LEGAL_NAME = { BILL_OF_SUPPLY: 'BILL OF SUPPLY', COMPOSITION: 'BILL OF SUPPLY', INVOICE_CUM_BILL: 'INVOICE-CUM-BILL OF SUPPLY', NON_GST: 'BILL' };
+const noTax = (inv) => ['COMPOSITION', 'NON_GST'].includes(inv.docType);
+const COMPOSITION_LINE = 'Composition taxable person, not eligible to collect tax on supplies';
+const COPIES = ['ORIGINAL FOR RECIPIENT', 'DUPLICATE FOR TRANSPORTER', 'TRIPLICATE FOR SUPPLIER'];
+/** Rule 46(r): an e-invoice is only valid with its QR code on the paper */
+const Irn = ({ inv, size }) => inv.irn && !inv.isCreditNote ? (
+  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, breakInside: 'avoid', flexWrap: 'wrap' }}>
+    {inv.signedQr && <Qr value={inv.signedQr} size={size}/>}
+    <div style={{ fontSize: 9, flex: 1, minWidth: 120, wordBreak: 'break-all' }}><b>IRN:</b> {inv.irn}<br/><b>Ack:</b> {inv.ackNo} · {inv.ackDate}{!inv.signedQr && <><br/><b>QR code abhi nahi dala gaya</b></>}</div>
+  </div>
+) : null;
+
+const docTitle = (inv) => inv.isCreditNote ? 'CREDIT NOTE' : inv.kind === 'QT' ? 'QUOTATION' : inv.kind === 'DC' ? 'DELIVERY CHALLAN' : inv.isEstimate ? 'ESTIMATE' : inv.invoiceNumber === 'SYNC-PENDING' ? 'PROVISIONAL BILL' : LEGAL_NAME[inv.docType] || 'TAX INVOICE';
 const billNo   = (inv) => inv.invoiceNumber === 'SYNC-PENDING' ? 'Internet aane par milega' : inv.invoiceNumber;
 
 /** Has this paper anything to do with money already received? */
 const isBill = (inv) => !inv.isEstimate && !inv.kind && !inv.isCreditNote;
 const docName = (inv) => inv.isCreditNote ? 'Credit note' : inv.kind === 'QT' ? 'Quotation' : inv.kind === 'DC' ? 'Challan' : inv.isEstimate ? 'Estimate' : 'Bill';
-const footNote = (inv) => inv.kind === 'QT' ? `Ye quotation hai, tax invoice nahi.${inv.validUntil ? ` ${new Date(inv.validUntil).toLocaleDateString('en-IN')} tak valid.` : ''}` : inv.kind === 'DC' ? 'Ye bill nahi hai. Bill baad me diya jayega.' : null;
+const footNote = (inv) => inv.isCreditNote && inv.gstAdjust === false ? 'Purane bill ka credit note: GST return me tax kam nahi hota.' : inv.kind === 'QT' ? `Ye quotation hai, tax invoice nahi.${inv.validUntil ? ` ${new Date(inv.validUntil).toLocaleDateString('en-IN')} tak valid.` : ''}` : inv.kind === 'DC' ? 'Ye bill nahi hai. Bill baad me diya jayega.' : null;
 // Old bills have no gross value saved: their discount was taken off after tax
 const beforeTax = (inv) => inv.grossTaxable > 0 && inv.discount > 0 ? Math.round((inv.grossTaxable - inv.totalTaxable) * 100) / 100 : 0;
 const batchLine = (i) => [...(i.batches || []).map(b => [b.batchNo && `Batch ${b.batchNo}`, b.expiryDate && `Exp ${b.expiryDate.split('-').reverse().join('/')}`].filter(Boolean).join(' ')), i.serials?.length && `S/N: ${i.serials.join(', ')}`].filter(Boolean).join(' · ');
@@ -57,9 +71,10 @@ const Thermal = ({ inv, shop }) => {
         <div style={{ fontSize: 17, fontWeight: 700, textTransform: 'uppercase' }}>{shop.firmName || 'MY FIRM'}</div>
         {shop.address && <div>{shop.address}</div>}
         <div>{shop.state}</div>
-        <div>{shop.gstin ? `GSTIN: ${shop.gstin}` : 'GST: Unregistered'}</div>
+        {shop.gstin && <div>GSTIN: {shop.gstin}</div>}
         {shop.mobile && <div>Ph: {shop.mobile}</div>}
         <div style={{ fontWeight: 700, marginTop: 3 }}>{docTitle(inv)}</div>
+        {inv.docType === 'COMPOSITION' && <div style={{ fontSize: 9 }}>{COMPOSITION_LINE}</div>}
       </div>
       {line}
       <div>{docName(inv)} No: {billNo(inv)}</div>
@@ -68,13 +83,15 @@ const Thermal = ({ inv, shop }) => {
       <div>Customer: {inv.party?.firmName || inv.partyName}</div>
       {inv.party?.mobile && <div>Ph: {inv.party.mobile}</div>}
       {inv.party?.gstin && <div>GSTIN: {inv.party.gstin}</div>}
+      {inv.party?.address && (inv.party.gstin || inv.totalTaxable >= 50000) && <div>{inv.party.address}</div>}
+      {!noTax(inv) && (inv.totalIgst > 0 || inv.party?.gstin || inv.totalTaxable >= 50000) && <div>Place of supply: {inv.party?.state || shop.state} ({stateCode(inv.party?.state || shop.state)})</div>}
       {line}
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr style={{ borderBottom: '1px solid #000' }}><th style={{ textAlign: 'left' }}>Item</th><th>Qty</th><th style={{ textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
           {(inv.items || []).map(i => (
             <tr key={i.id} style={{ verticalAlign: 'top' }}>
-              <td style={{ padding: '2px 4px 2px 0' }}>{i.product?.name}<br/><span style={{ fontSize: 9 }}>{i.product?.hsnCode ? `HSN ${i.product.hsnCode} · ` : ''}₹{i.rate} + GST{batchLine(i) && <><br/>{batchLine(i)}</>}</span></td>
+              <td style={{ padding: '2px 4px 2px 0' }}>{i.product?.name}<br/><span style={{ fontSize: 9 }}>{i.product?.hsnCode ? `HSN ${i.product.hsnCode} · ` : ''}₹{i.rate}{!noTax(inv) && Number(i.gstRate ?? i.product?.gstRate) > 0 && ' + GST'}{batchLine(i) && <><br/>{batchLine(i)}</>}</span></td>
               <td style={{ textAlign: 'center' }}>{i.quantity}</td>
               <td style={{ textAlign: 'right' }}>{money(i.total)}</td>
             </tr>
@@ -90,7 +107,7 @@ const Thermal = ({ inv, shop }) => {
         return rates;
       }, []).map(h => h.igst > 0
         ? <Row key={h.rate} label={`IGST ${h.rate}%`} value={`₹${money(h.igst)}`}/>
-        : <React.Fragment key={h.rate}><Row label={`CGST ${h.rate / 2}%`} value={`₹${money(h.cgst)}`}/><Row label={`SGST ${h.rate / 2}%`} value={`₹${money(h.sgst)}`}/></React.Fragment>)}
+        : <React.Fragment key={h.rate}><Row label={`CGST ${h.rate / 2}%`} value={`₹${money(h.cgst)}`}/><Row label={`${stateTax(shop.state)} ${h.rate / 2}%`} value={`₹${money(h.sgst)}`}/></React.Fragment>)}
       {inv.discount > 0 && !beforeTax(inv) && <Row label="Discount" value={`- ₹${money(inv.discount)}`}/>}
       {!!inv.roundOff && <Row label="Round off" value={money(inv.roundOff)}/>}
       {line}
@@ -98,6 +115,7 @@ const Thermal = ({ inv, shop }) => {
       {isBill(inv) && (received(inv).length ? received(inv) : [[`Paid (${inv.paymentStatus})`, inv.paidAmount]]).map(([m, a]) => <Row key={m} label={m} value={`₹${money(a)}`}/>)}
       {inv.isCreditNote && <Notes inv={inv} sign="₹"/>}
       {isBill(inv) && inv.dueAmount > 0 && <Row bold label="Due" value={`₹${money(inv.dueAmount)}`}/>}
+      <Irn inv={inv} size={130}/>
       {line}
       <div style={{ textAlign: 'center', fontSize: 10 }}>
         <div>{footNote(inv) || (inv.isEstimate ? 'Ye bill nahi hai. Rate badal sakte hain.' : 'Thank you for shopping with us!')}</div>
@@ -107,7 +125,7 @@ const Thermal = ({ inv, shop }) => {
   );
 };
 
-const A4 = ({ inv, shop, theme, custom }) => {
+const A4 = ({ inv, shop, theme, custom, copy }) => {
   const base = A4_THEMES[custom?.layout] || A4_THEMES[theme] || A4_THEMES.MODERN;
   const accent = custom?.primaryColor || base.accent, font = custom?.fontFamily ? `${custom.fontFamily}, Arial, sans-serif` : base.font;
   const inter = (inv.totalIgst || 0) > 0;
@@ -123,16 +141,17 @@ const A4 = ({ inv, shop, theme, custom }) => {
           <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{shop.firmName || 'MY FIRM'}</div>
           {shop.address && <div>{shop.address}</div>}
           <div>{shop.state}{stateCode(shop.state) && ` (Code ${stateCode(shop.state)})`}{shop.mobile && ` · Ph: ${shop.mobile}`}</div>
-          <div><b>GSTIN:</b> {shop.gstin || 'Unregistered'}</div>
+          {shop.gstin && <div><b>GSTIN:</b> {shop.gstin}</div>}
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <div style={{ fontSize: 18, fontWeight: 800 }}>{docTitle(inv)}</div>
+          {inv.docType === 'COMPOSITION' && <div style={{ fontSize: 10, maxWidth: 230, marginLeft: 'auto' }}>{COMPOSITION_LINE}</div>}
+          {copy && <div style={{ fontSize: 10 }}>({copy})</div>}
           <div><b>No:</b> {billNo(inv)}</div>
           {inv.against && <div><b>Against bill:</b> {inv.against} ({new Date(inv.againstDate || inv.date).toLocaleDateString('en-IN')})</div>}
           {inv.vehicleNo && <div><b>Vehicle:</b> {inv.vehicleNo}</div>}
           <div><b>Date:</b> {new Date(inv.date).toLocaleDateString('en-IN')}</div>
-          <div><b>Place of supply:</b> {place}{stateCode(place) && ` (${stateCode(place)})`}</div>
-          <div><b>Reverse charge:</b> No</div>
+          {!noTax(inv) && <><div><b>Place of supply:</b> {place}{stateCode(place) && ` (${stateCode(place)})`}</div><div><b>Reverse charge:</b> No</div></>}
         </div>
       </div>
       <div style={{ margin: '10px 0' }}>
@@ -145,7 +164,7 @@ const A4 = ({ inv, shop, theme, custom }) => {
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr>
           <th style={head}>#</th><th style={{ ...head, textAlign: 'left' }}>Item</th><th style={head}>HSN</th><th style={head}>Qty</th>
-          <th style={head}>Rate</th><th style={head}>Taxable</th><th style={head}>GST</th><th style={head}>Amount</th>
+          <th style={head}>Rate</th>{!noTax(inv) && <><th style={head}>Taxable</th><th style={head}>GST</th></>}<th style={head}>Amount</th>
         </tr></thead>
         <tbody>
           {(inv.items || []).map((i, n) => {
@@ -156,7 +175,7 @@ const A4 = ({ inv, shop, theme, custom }) => {
                 <td style={{ ...cell, textAlign: 'center' }}>{n + 1}</td><td style={cell}>{i.product?.name}{batchLine(i) && <div style={{ fontSize: 10, color: '#475569' }}>{batchLine(i)}</div>}</td>
                 <td style={{ ...cell, textAlign: 'center' }}>{i.product?.hsnCode || '-'}</td>
                 <td style={right}>{i.quantity} {i.product?.unit || ''}</td><td style={right}>{money(i.rate)}</td>
-                <td style={right}>{money(i.taxableAmt)}</td><td style={right}>{money(tax)}<br/><span style={{ fontSize: 10 }}>{rate}%</span></td>
+                {!noTax(inv) && <><td style={right}>{money(i.taxableAmt)}</td><td style={right}>{money(tax)}<br/><span style={{ fontSize: 10 }}>{rate}%</span></td></>}
                 <td style={{ ...right, fontWeight: 700 }}>{money(i.total)}</td>
               </tr>
             );
@@ -169,8 +188,8 @@ const A4 = ({ inv, shop, theme, custom }) => {
         </div>
         <div style={{ width: 240 }}>
           {beforeTax(inv) > 0 && <><Row label="Subtotal" value={money(inv.grossTaxable)}/><Row label="Discount" value={`- ${money(beforeTax(inv))}`}/></>}
-          <Row label="Taxable value" value={money(inv.totalTaxable)}/>
-          {inter ? <Row label="IGST" value={money(inv.totalIgst)}/> : <><Row label="CGST" value={money(inv.totalCgst)}/><Row label="SGST" value={money(inv.totalSgst)}/></>}
+          {!noTax(inv) && <><Row label="Taxable value" value={money(inv.totalTaxable)}/>
+          {inter ? <Row label="IGST" value={money(inv.totalIgst)}/> : <><Row label="CGST" value={money(inv.totalCgst)}/><Row label={stateTax(shop.state)} value={money(inv.totalSgst)}/></>}</>}
           {inv.discount > 0 && !beforeTax(inv) && <Row label="Discount" value={`- ${money(inv.discount)}`}/>}
           {!!inv.roundOff && <Row label="Round off" value={money(inv.roundOff)}/>}
           <div style={{ borderTop: `2px solid ${accent}`, marginTop: 4, paddingTop: 4, fontSize: 16 }}><Row bold label="Total" value={`₹${money(inv.grandTotal)}`}/></div>
@@ -179,13 +198,14 @@ const A4 = ({ inv, shop, theme, custom }) => {
           {isBill(inv) && inv.dueAmount > 0 && <Row bold label="Balance due" value={money(inv.dueAmount)}/>}
         </div>
       </div>
-      <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 14, fontSize: 11, breakInside: 'avoid' }}>
-        <thead><tr><th style={cell}>HSN</th><th style={cell}>GST %</th><th style={cell}>Taxable</th>{inter ? <th style={cell}>IGST</th> : <><th style={cell}>CGST</th><th style={cell}>SGST</th></>}</tr></thead>
+      <Irn inv={inv} size={120}/>
+      {!noTax(inv) && <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 14, fontSize: 11, breakInside: 'avoid' }}>
+        <thead><tr><th style={cell}>HSN</th><th style={cell}>GST %</th><th style={cell}>Taxable</th>{inter ? <th style={cell}>IGST</th> : <><th style={cell}>CGST</th><th style={cell}>{stateTax(shop.state)}</th></>}</tr></thead>
         <tbody>{hsn.map(h => (
           <tr key={`${h.hsn}${h.rate}`}><td style={{ ...cell, textAlign: 'center' }}>{h.hsn}</td><td style={{ ...cell, textAlign: 'center' }}>{h.rate}%</td><td style={right}>{money(h.taxable)}</td>
             {inter ? <td style={right}>{money(h.igst)}</td> : <><td style={right}>{money(h.cgst)}</td><td style={right}>{money(h.sgst)}</td></>}</tr>
         ))}</tbody>
-      </table>
+      </table>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 40, breakInside: 'avoid' }}>
         <div style={{ fontSize: 10, color: '#475569' }}>{footNote(inv) || (inv.isEstimate ? 'Ye estimate hai, tax invoice nahi.' : custom?.footerText || 'Thank you for your business.')} · Powered by munshiPro</div>
         <div style={{ textAlign: 'center', borderTop: '1px solid #000', paddingTop: 4, width: 200 }}>For {shop.firmName || 'MY FIRM'}<br/>Authorised signatory</div>
@@ -203,8 +223,10 @@ const InvoicePrint = ({ invoice, shop: shopFromSettings, layout = 'THERMAL', the
   const [picked, setPicked] = useState(savedFormat);          // this device's own choice wins (counter PC vs office PC)
   const isA4 = picked ? picked === 'A4' : layout !== 'THERMAL';
   const pick = (f) => { setPicked(f); try { localStorage.setItem(FORMAT_KEY, f); } catch { /* only a convenience */ } };
+  const [copy, setCopy] = useState(COPIES[0]);               // rule 48
+  const named = isBill(invoice) && !noTax(invoice) && invoice.docType !== 'BILL_OF_SUPPLY';
   const wa = whatsappLink(invoice, shop);
-  const page = isA4 ? <A4 inv={invoice} shop={shop} theme={layout} custom={theme}/> : <Thermal inv={invoice} shop={shop}/>;
+  const page = isA4 ? <A4 inv={invoice} shop={shop} theme={layout} custom={theme} copy={named && copy}/> : <Thermal inv={invoice} shop={shop}/>;
   const tab = (on) => `flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold ${on ? 'bg-white dark:bg-slate-600 text-indigo-700 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}`;
 
   return (
@@ -217,6 +239,7 @@ const InvoicePrint = ({ invoice, shop: shopFromSettings, layout = 'THERMAL', the
               <button onClick={() => pick('THERMAL')} className={tab(!isA4)}><Receipt size={14}/> Thermal</button>
               <button onClick={() => pick('A4')} className={tab(isA4)}><FileText size={14}/> A4</button>
             </div>
+            {isA4 && named && <select value={copy} onChange={e => setCopy(e.target.value)} aria-label="Bill ki copy" className="text-xs font-bold rounded-lg px-2 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{COPIES.map(c => <option key={c}>{c}</option>)}</select>}
           </div>
           <div className="flex items-center gap-2">
             {wa && <a href={wa} target="_blank" rel="noreferrer" className="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg font-bold text-sm flex items-center gap-1.5"><MessageCircle size={16}/> WhatsApp</a>}

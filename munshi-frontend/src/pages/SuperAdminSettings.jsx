@@ -9,6 +9,7 @@ import {
   Mail, 
   RefreshCcw 
 } from 'lucide-react';
+import FaceLogin from '../components/FaceLogin';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 
@@ -102,6 +103,7 @@ const Settings = () => {
           </form>
         </div>
       </div>
+      <div className="bg-white dark:bg-slate-900 rounded-xl"><FaceLogin/></div>
     </div>
   );
 };

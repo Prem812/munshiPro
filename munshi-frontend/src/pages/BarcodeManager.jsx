@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, Printer, Download, RefreshCw, QrCode, Barcode, X, Check, ChevronDown, Package, AlertCircle, ScanLine, Copy, Camera } from 'lucide-react';
 import toast from 'react-hot-toast';
+import Qr from '../components/Qr';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
 import { priceWithGst } from '../utils/gst';
@@ -84,31 +85,7 @@ const EAN13Barcode = ({ value, width = 200, height = 80, showText = true }) => {
   );
 };
 
-const QRCodeDisplay = ({ value, size = 100 }) => {
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!value || !ref.current) return;
-    const render = () => {
-      if (!ref.current) return;
-      ref.current.innerHTML = '';
-      try {
-        new window.QRCode(ref.current, {
-          text: value, width: size, height: size,
-          colorDark: '#000000', colorLight: '#ffffff',
-          correctLevel: window.QRCode?.CorrectLevel?.M || 1,
-        });
-      } catch {}
-    };
-    if (window.QRCode) { render(); return; }
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
-    s.onload = render;
-    document.head.appendChild(s);
-  }, [value, size]);
-
-  return <div ref={ref} style={{ width: size, height: size }} />;
-};
+const QRCodeDisplay = ({ value, size = 100 }) => <Qr value={value} size={size}/>;
 
 const BarcodeLabel = ({ product, barcodeType = 'EAN13', copies = 1, firmName = '' }) => {
   const labels = Array.from({ length: copies });

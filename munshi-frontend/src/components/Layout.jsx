@@ -22,6 +22,7 @@ const PAGE_TITLES = {
   '/dues':           'Udhaar Khata',
   '/reports':        'Reports',
   '/gst-return':     'GST Returns',
+  '/annual-report': 'Saal ka hisaab (ITR)',
   '/e-invoice':      'E-Invoice & EWB',
   '/tally-export':   'Tally Export',
   '/employees':      'Staff & Salary',

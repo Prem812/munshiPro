@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 
 async function createWindow() {
@@ -15,6 +15,9 @@ async function createWindow() {
     },
     icon: path.join(__dirname, 'dist', 'icon-512.png')
   });
+
+  // Links to WhatsApp or the GST portal open in the normal browser, never inside the app window
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
 
   win.loadURL(
     isDev 
