@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Header, Put, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { isValidGstin, stateCode, stateOfGstin } from '../common/gst.js';
+import { gstMode, isValidGstin, stateCode, stateOfGstin } from '../common/gst.js';
 import { encrypt, MASK } from '../common/secrets.js';
 import { istDate } from '../common/time.js';
 import { AnyIp, Me, MeParam, Roles, Zod } from '../core/http.js';
@@ -13,7 +13,7 @@ const configIn = z.object({
   invoiceLayout: z.enum(['THERMAL', 'MODERN', 'CLASSIC', 'VINTAGE', 'LATEST']).optional(), upiId: opt(100), roundOff: z.boolean().optional(), autoDueReminder: z.boolean().optional(),
   smtpEmail: opt(), smtpPassword: opt(), geminiApiKey: opt(), whatsappKey: opt(1000), whatsappPhoneId: opt(60), whatsappTemplate: opt(100), razorpayKeyId: opt(100), razorpayKeySecret: opt(), gstApiKey: opt(1000), gstApiProvider: opt(60),
 });
-const profileIn = z.object({ name: opt(100), email: opt(), firmName: opt(100), gstin: opt(15), state: opt(60), address: opt(300), firmPrefix: opt(4) });
+const profileIn = z.object({ name: opt(100), email: opt(), firmName: opt(100), gstin: opt(15), state: opt(60), address: opt(300), firmPrefix: opt(4), gstScheme: z.enum(['REGULAR', 'COMPOSITION']).optional() });
 
 @Controller()
 export class SettingsController {
@@ -25,14 +25,14 @@ export class SettingsController {
     const { adminId: _, ...config } = c ?? { adminId: '', roundOff: true, invoiceLayout: 'THERMAL' } as any;
     // Saved keys are never sent back, only the fact that they exist
     for (const k of SECRET) config[k] = config[k] ? MASK : '';
-    return { profile: { name: u.name, mobile: u.mobile, email: u.email, firmName: u.firmName, gstin: u.gstin, state: u.state, address: u.address, firmPrefix: u.firmPrefix }, config };
+    return { profile: { name: u.name, mobile: u.mobile, email: u.email, firmName: u.firmName, gstin: u.gstin, state: u.state, address: u.address, firmPrefix: u.firmPrefix, gstScheme: u.gstScheme }, config };
   }
   /** What every biller needs for printing, without keys */
   @Get('settings/bill') @Roles('ADMIN', 'EMPLOYEE')
   async bill(@MeParam() me: Me) {
     const s = me.shop;
     const [c, theme] = await Promise.all([this.db.shopConfig.findUnique({ where: { adminId: s.id } }), s.billThemeId ? this.db.billTheme.findUnique({ where: { id: s.billThemeId } }) : null]);
-    return { profile: { firmName: s.firmName, gstin: s.gstin, state: s.state, mobile: s.mobile, address: s.address }, config: { invoiceLayout: c?.invoiceLayout ?? 'THERMAL', upiId: c?.upiId ?? '', roundOff: c?.roundOff ?? true }, theme: theme?.isActive ? { layout: theme.layout, primaryColor: theme.primaryColor, fontFamily: theme.fontFamily, footerText: theme.footerText } : null };
+    return { profile: { firmName: s.firmName, gstin: s.gstin, state: s.state, mobile: s.mobile, address: s.address, gstMode: gstMode(s) }, config: { invoiceLayout: c?.invoiceLayout ?? 'THERMAL', upiId: c?.upiId ?? '', roundOff: c?.roundOff ?? true }, theme: theme?.isActive ? { layout: theme.layout, primaryColor: theme.primaryColor, fontFamily: theme.fontFamily, footerText: theme.footerText } : null };
   }
 
   @Put('settings/profile') @Roles('ADMIN')

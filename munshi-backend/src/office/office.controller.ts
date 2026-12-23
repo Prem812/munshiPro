@@ -76,8 +76,8 @@ export class OfficeController {
   async edit(@MeParam() me: Me, @Param('id') id: string, @Body() raw: Record<string, unknown>) {
     const b = new ZodPatch(employeeIn.partial()).transform(raw) as Partial<z.infer<typeof employeeIn>>;
     const e = await this.employee(me, id);
-    await this.db.employee.update({ where: { id }, data: this.data(b) });
-    await this.db.user.update({ where: { id: e.userId }, data: { ...(b.name && { name: b.name }), ...(b.mobile && { mobile: b.mobile }), ...(b.password && { passwordHash: await this.auth.hash(b.password), sessions: { deleteMany: {} } }) } });
+    const passwordHash = b.password && await this.auth.hash(b.password);
+    await this.db.$transaction([this.db.employee.update({ where: { id }, data: this.data(b) }), this.db.user.update({ where: { id: e.userId }, data: { ...(b.name && { name: b.name }), ...(b.mobile && { mobile: b.mobile }), ...(passwordHash && { passwordHash, sessions: { deleteMany: {} }, passkeys: { deleteMany: {} } }) } })]);
     return this.view(await this.db.employee.findUniqueOrThrow({ where: { id }, include: { user: true } }));
   }
   @Delete('employees/:id') @Roles('ADMIN')
@@ -86,7 +86,7 @@ export class OfficeController {
     await this.db.employee.update({ where: { id }, data: { isActive: false } });
     // Login ends now; the number becomes free for a new account
     const u = await this.db.user.findUniqueOrThrow({ where: { id: e.userId } });
-    await this.db.user.update({ where: { id: e.userId }, data: { isActive: false, mobile: `${u.mobile}#${u.id.slice(0, 8)}`, sessions: { deleteMany: {} } } });
+    await this.db.user.update({ where: { id: e.userId }, data: { isActive: false, mobile: `${u.mobile}#${u.id.slice(0, 8)}`, sessions: { deleteMany: {} }, passkeys: { deleteMany: {} } } });
     return { message: 'Employee hata diya, login band' };
   }
 
@@ -111,7 +111,7 @@ export class OfficeController {
     return rows.map(s => ({ ...s, employee: this.view(s.employee) }));
   }
   @Post('employees/salary/generate') @Roles('ADMIN')
-  async generate(@MeParam() me: Me, @Body(new Zod(z.object({ employeeId: z.string(), month: z.coerce.number().int().min(1).max(12), year: z.coerce.number().int().min(2020).max(2100), overtimeHrs: z.coerce.number().min(0).max(400).default(0), bonus: z.coerce.number().min(0).default(0), deductions: z.coerce.number().min(0).default(0), advanceDeducted: z.coerce.number().min(0).default(0), remarks: opt() }))) b: any) {
+  async generate(@MeParam() me: Me, @Body(new Zod(z.object({ employeeId: z.string(), month: z.coerce.number().int().min(1).max(12), year: z.coerce.number().int().min(2020).max(2100), overtimeHrs: z.coerce.number().min(0).max(400).default(0), overtimeRate: z.coerce.number().min(1).max(3).default(2), bonus: z.coerce.number().min(0).default(0), deductions: z.coerce.number().min(0).default(0), advanceDeducted: z.coerce.number().min(0).default(0), remarks: opt() }))) b: any) {
     const e = await this.db.employee.findFirst({ where: { id: b.employeeId, adminId: me.shopId }, include: { user: true } });
     if (!e) throw new NotFoundException('Employee nahi mila');
     if (`${b.year}-${String(b.month).padStart(2, '0')}` > thisMonth()) throw new BadRequestException('Aage ke mahine ki salary nahi ban sakti');
@@ -119,16 +119,20 @@ export class OfficeController {
     if (old?.isPaid) throw new BadRequestException('Is mahine ki salary de di gayi hai');
     const from = new Date(Date.UTC(b.year, b.month - 1, 1)), to = new Date(Date.UTC(b.year, b.month, 1));
     const daysInMonth = Math.round((to.getTime() - from.getTime()) / 86400000);
-    const att = await this.db.attendance.findMany({ where: { employeeId: e.id, date: { gte: from, lt: to } } });
+    // Someone who joined on the 20th is paid from the 20th
+    const daysNotJoined = e.joiningDate && e.joiningDate > from ? Math.round((e.joiningDate.getTime() - from.getTime()) / 86400000) : 0;
+    if (daysNotJoined >= daysInMonth) throw new BadRequestException('Is mahine tak employee ne join nahi kiya tha');
+    const att = await this.db.attendance.findMany({ where: { employeeId: e.id, date: { gte: e.joiningDate && e.joiningDate > from ? e.joiningDate : from, lt: to } } });
     if (!att.length) throw new BadRequestException('Pehle is mahine ki attendance lagayein');
     const count = (s: string) => att.filter(a => a.status === s).length;
     // Paid: present, leave and holiday in full, half days half. A day nobody marked is not cut; the owner sees the counts on the slip.
     const daysAbsent = count('ABSENT'), halfDays = count('HALF_DAY'), daysPresent = count('PRESENT');
     const salary = n(e.monthlySalary), perDay = salary / daysInMonth;
-    const basicPay = r2(Math.max(0, salary - perDay * (daysAbsent + halfDays / 2)));
-    const overtimePay = r2(perDay / 8 * b.overtimeHrs), grossSalary = r2(basicPay + overtimePay + b.bonus), netPayable = r2(grossSalary - b.deductions - b.advanceDeducted);
+    const basicPay = r2(Math.max(0, salary - perDay * (daysNotJoined + daysAbsent + halfDays / 2)));
+    // Code on Wages s.14: overtime at not less than twice the normal rate
+    const overtimePay = r2(perDay / 8 * b.overtimeHrs * b.overtimeRate), grossSalary = r2(basicPay + overtimePay + b.bonus), netPayable = r2(grossSalary - b.deductions - b.advanceDeducted);
     if (netPayable < 0) throw new BadRequestException('Katauti salary se zyada hai');
-    const data = { daysInMonth, daysPresent, halfDays, daysAbsent, overtimeHrs: b.overtimeHrs, basicPay, overtimePay, bonus: b.bonus, grossSalary, deductions: b.deductions, advanceDeducted: b.advanceDeducted, netPayable, remarks: b.remarks ?? null };
+    const data = { daysInMonth, daysNotJoined, daysPresent, halfDays, daysAbsent, overtimeHrs: b.overtimeHrs, basicPay, overtimePay, bonus: b.bonus, grossSalary, deductions: b.deductions, advanceDeducted: b.advanceDeducted, netPayable, remarks: b.remarks ?? null };
     const slip = await this.db.salarySlip.upsert({ where: { employeeId_month_year: { employeeId: e.id, month: b.month, year: b.year } }, create: { employeeId: e.id, month: b.month, year: b.year, ...data }, update: data });
     return { ...slip, employeeName: e.user.name };
   }
@@ -157,5 +161,5 @@ export class OfficeController {
   @Put('notifications/read-all') @Roles('ADMIN')
   async readAll(@MeParam() me: Me) { await this.db.notification.updateMany({ where: { adminId: me.shopId, isRead: false }, data: { isRead: true } }); return { message: 'ok' }; }
   @Put('notifications/:id/read') @Roles('ADMIN')
-  async read(@MeParam() me: Me, @Param('id') id: string) { await this.db.notification.updateMany({ where: { id, adminId: me.shopId }, data: { isRead: true } }); return { message: 'ok' }; }
+  async read(@MeParam() me: Me, @Param('id') id: string) { const { count } = await this.db.notification.updateMany({ where: { id, adminId: me.shopId }, data: { isRead: true } }); if (!count) throw new NotFoundException('Notification nahi mila'); return { message: 'ok' }; }
 }

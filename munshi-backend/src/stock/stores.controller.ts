@@ -17,7 +17,7 @@ export class StoresController {
   @Get('stores') @Perm('canBill', 'canViewInventory')
   async stores(@MeParam() me: Me) {
     await this.db.atomic(tx => this.stock.defaultLocation(tx, me.shopId));
-    return this.db.store.findMany({ where: { adminId: me.shopId }, include: { locations: { select: { id: true, name: true } } }, orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }] });
+    return this.db.store.findMany({ where: { adminId: me.shopId }, include: { locations: { where: { isActive: true }, select: { id: true, name: true } } }, orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }] });
   }
   @Post('stores') @Roles('ADMIN') @Feature('canUseMultiStore')
   async add(@MeParam() me: Me, @Body(new Zod(storeIn)) b: z.infer<typeof storeIn>) {

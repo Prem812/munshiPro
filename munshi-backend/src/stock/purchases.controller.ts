@@ -1,8 +1,9 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { isValidGstin, sameState, stateOfGstin } from '../common/gst.js';
+import { gstMode, isValidGstin, sameState, stateOfGstin } from '../common/gst.js';
 import { n, r2, r3, sum } from '../common/num.js';
-import { Feature, Me, MeParam, Perm, Zod } from '../core/http.js';
+import { istDate, istStart } from '../common/time.js';
+import { Feature, Me, MeParam, Perm, Roles, Zod } from '../core/http.js';
 import { NotifyService } from '../core/notify.service.js';
 import { PrismaService, Tx } from '../core/prisma.service.js';
 import { nextNumber } from '../core/series.js';
@@ -15,7 +16,7 @@ const purchase = z.object({
   invoiceNumber: z.string().trim().min(1, 'Bill number zaroori hai').max(60), supplierId: z.string().min(1, 'Supplier chunein'), date: text(40), paidAmount: num.default(0), paymentMode: text(20), orderListIds: z.array(z.string()).max(1000).optional(),
   locationId: text(), storeId: text(), updatePrice: z.boolean().default(true),
   items: z.array(z.object({
-    productId: z.string(), quantity: z.coerce.number().positive().max(1e8), rate: num, gstRate: num.max(100).default(0), batchNo: text(60), expiryDate: text(20), mrp: num.optional(), newSalePrice: num.optional(),
+    productId: z.string(), quantity: z.coerce.number().positive().max(1e8), rate: num, gstRate: num.max(100).default(0), batchNo: text(60), expiryDate: text(20), locationId: text(), mrp: num.optional(), newSalePrice: num.optional(),
     serials: z.array(z.string().trim().min(1).max(60)).max(5000).optional(),
   })).min(1, 'Item daalein').max(500),
 });
@@ -71,14 +72,28 @@ export class PurchasesController {
   @Post('purchases/suppliers/:id/payment') @Perm('canManagePurchases')
   async paySupplier(@MeParam() me: Me, @Param('id') id: string, @Body(new Zod(z.object({ amount: z.coerce.number().positive(), paymentMode: text(20), remarks: text() }))) b: { amount: number; paymentMode?: string; remarks?: string }) {
     await this.supplier(me, id);
-    return this.db.supplierPayment.create({ data: { adminId: me.shopId, supplierId: id, amount: r2(b.amount), paymentMode: b.paymentMode || 'CASH', remarks: b.remarks } });
+    const row = await this.db.supplierPayment.create({ data: { adminId: me.shopId, supplierId: id, amount: r2(b.amount), paymentMode: b.paymentMode || 'CASH', remarks: b.remarks } });
+    return { ...row, warning: await this.cashWarning(me, id) };
+  }
+  /** Income-tax Act 2025 s.36 (earlier 40A(3)): cash above 10,000 a day to one party is not allowed as an expense. Legal to pay, so only a warning. */
+  private async cashWarning(me: Me, supplierId: string) {
+    const a = await this.db.supplierPayment.aggregate({ where: { adminId: me.shopId, supplierId, paymentMode: 'CASH', createdAt: { gte: istStart(istDate()) } }, _sum: { amount: true } });
+    return n(a._sum.amount) > 10000 ? `Aaj is supplier ko ₹${n(a._sum.amount)} cash diya. ₹10,000 se zyada cash wala kharcha income tax me nahi mante; bank ya UPI se dein.` : undefined;
+  }
+  /** A payment typed by mistake. One made with a bill is changed on that bill. */
+  @Delete('purchases/payments/:id') @Roles('ADMIN')
+  async dropPayment(@MeParam() me: Me, @Param('id') id: string) {
+    const { count } = await this.db.supplierPayment.deleteMany({ where: { id, adminId: me.shopId, purchaseId: null } });
+    if (!count) throw new BadRequestException('Ye payment bill ke saath hui thi. Use bill me badlein.');
+    return { message: 'Payment entry hata di' };
   }
 
   // ── Purchase bills ──
   @Get('purchases') @Perm('canManagePurchases')
   async list(@MeParam() me: Me, @Query('limit') limit?: string) {
     const rows = await this.db.purchase.findMany({ where: { adminId: me.shopId }, include: { supplier: true, items: { include: { product: { select: { id: true, name: true, unit: true, trackSerial: true } } } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: Math.min(Number(limit) || 1000, 1000) });
-    return rows.map(p => ({ ...p, dueAmount: r2(n(p.totalAmount) - n(p.paidAmount)), items: p.items.map(i => ({ ...i, total: r2(n(i.rate) * n(i.quantity) * (1 + n(i.gstRate) / 100)) })) }));
+    const place = new Map((await this.db.stockBatch.findMany({ where: { id: { in: rows.flatMap(p => p.items.flatMap(i => i.stockBatchId ?? [])) } }, select: { id: true, location: { select: { id: true, name: true } } } })).map(b => [b.id, b.location]));
+    return rows.map(p => ({ ...p, dueAmount: r2(n(p.totalAmount) - n(p.paidAmount)), items: p.items.map(i => ({ ...i, locationId: place.get(i.stockBatchId ?? '')?.id, locationName: place.get(i.stockBatchId ?? '')?.name, total: r2(n(i.rate) * n(i.quantity) * (1 + n(i.gstRate) / 100)) })) }));
   }
 
   /** Goods in: stock, batch, cost, tax paid and what is owed to the supplier, all from one bill */
@@ -92,6 +107,9 @@ export class PurchasesController {
     if (b.paidAmount > totalAmount + 0.004) throw new BadRequestException('Paid amount bill se zyada hai');
     const date = b.date ? new Date(b.date) : undefined;
     if (date && Number.isNaN(date.getTime())) throw new BadRequestException('Date galat hai');
+    if (date && istDate(date) > istDate()) throw new BadRequestException('Aage ki date ka bill nahi ban sakta');
+    if (await tx.purchase.findFirst({ where: { adminId: me.shopId, supplierId: s.id, invoiceNumber: { equals: b.invoiceNumber, mode: 'insensitive' }, ...(id && { id: { not: id } }) } })) throw new ConflictException('Is supplier ka ye bill number pehle se darj hai');
+    const noCredit = gstMode(me.shop) !== 'REGULAR';   // no input credit: the GST paid is part of what the goods cost
     const head = { invoiceNumber: b.invoiceNumber, supplierId: s.id, ...(date && { date }), taxableAmount, cgst, sgst, igst, totalAmount, paidAmount: b.paidAmount };
     const p = id ? await tx.purchase.update({ where: { id }, data: head }) : await tx.purchase.create({ data: { ...head, adminId: me.shopId } });
     const products = await this.stock.lock(tx, me.shopId, items.map(i => i.productId));
@@ -99,7 +117,7 @@ export class PurchasesController {
       const prod = products.get(i.productId)!;
       if (i.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(i.expiryDate)) throw new BadRequestException(`${prod.name}: expiry date galat hai`);
       if (i.serials?.length && i.serials.length !== i.quantity) throw new BadRequestException(`${prod.name}: ${i.quantity} serial number chahiye, ${i.serials.length} mile`);
-      const batch = await this.stock.put(tx, prod, i.quantity, { type: 'PURCHASE_INWARD', userId: me.id, referenceNo: b.invoiceNumber, locationId: b.locationId, storeId: b.storeId, batchNo: i.batchNo, expiryDate: i.expiryDate, cost: i.rate, mrp: i.mrp });
+      const batch = await this.stock.put(tx, prod, i.quantity, { type: 'PURCHASE_INWARD', userId: me.id, referenceNo: b.invoiceNumber, locationId: i.locationId ?? b.locationId, storeId: b.storeId, batchNo: i.batchNo, expiryDate: i.expiryDate, cost: noCredit ? r2(i.rate * (1 + i.gstRate / 100)) : i.rate, mrp: i.mrp });
       await tx.purchaseItem.create({ data: { purchaseId: p.id, productId: i.productId, quantity: r3(i.quantity), rate: i.rate, gstRate: i.gstRate, batchNo: i.batchNo, expiryDate: batch.expiryDate, mrp: i.mrp, stockBatchId: batch.id, serials: i.serials ?? [] } });
       if (i.serials?.length) {
         const { count } = await tx.serialNumber.createMany({ data: [...new Set(i.serials)].map(serial => ({ adminId: me.shopId, productId: i.productId, serial })), skipDuplicates: true });
@@ -122,7 +140,7 @@ export class PurchasesController {
       const prod = products.get(i.productId)!;
       const batch = i.stockBatchId && await tx.stockBatch.findUnique({ where: { id: i.stockBatchId } });
       if (!batch || n(batch.quantity) < n(i.quantity)) throw new ConflictException(`${prod.name}: is bill ka maal bik chuka hai. Bill badalne ki jagah debit note banayein.`);
-      await this.stock.take(tx, prod, n(i.quantity), { type: 'MANUAL_ADJUSTMENT', userId: me.id, referenceNo: p.invoiceNumber, reason: 'Purchase bill badla/hataya', batchId: batch.id, allowExpired: true });
+      await this.stock.take(tx, prod, n(i.quantity), { type: 'PURCHASE_CANCEL', userId: me.id, referenceNo: p.invoiceNumber, reason: 'Purchase bill badla/hataya', batchId: batch.id, allowExpired: true });
       if (i.serials.length) {
         const { count } = await tx.serialNumber.deleteMany({ where: { adminId: me.shopId, serial: { in: i.serials }, status: 'IN_STOCK' } });
         if (count !== i.serials.length) throw new ConflictException(`${prod.name}: is bill ka serial number bik chuka hai`);
@@ -130,13 +148,17 @@ export class PurchasesController {
     }
     await tx.supplierPayment.deleteMany({ where: { purchaseId: id } });
     await tx.purchaseItem.deleteMany({ where: { purchaseId: id } });
+    // A wrong rate from this bill must not stay behind as the product's cost price
+    for (const i of p.items) {
+      const prod = products.get(i.productId)!, last = n(prod.purchasePrice) === n(i.rate) && await tx.purchaseItem.findFirst({ where: { productId: i.productId, rate: { gt: 0 } }, orderBy: { purchase: { date: 'desc' } } });
+      if (last) await tx.product.update({ where: { id: i.productId }, data: { purchasePrice: last.rate } });
+    }
   }
 
   @Post('purchases') @Perm('canManagePurchases') @Feature('canUsePurchases')
   async add(@MeParam() me: Me, @Body(new Zod(purchase)) b: PurchaseInput) {
-    if (await this.db.purchase.findFirst({ where: { adminId: me.shopId, supplierId: b.supplierId, invoiceNumber: b.invoiceNumber } })) throw new ConflictException('Is supplier ka ye bill number pehle se darj hai');
     const id = await this.db.atomic(tx => this.receive(tx, me, b));
-    return { id, message: 'Bill save, stock aa gaya' };
+    return { id, message: 'Bill save, stock aa gaya', warning: await this.cashWarning(me, b.supplierId) };
   }
   @Put('purchases/:id') @Perm('canManagePurchases')
   async edit(@MeParam() me: Me, @Param('id') id: string, @Body(new Zod(purchase)) b: PurchaseInput) {

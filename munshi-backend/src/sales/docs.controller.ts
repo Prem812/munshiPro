@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import type { SalesDoc } from '@prisma/client';
 import { z } from 'zod';
-import { sameState } from '../common/gst.js';
+import { sameState, taxRate } from '../common/gst.js';
 import { n, r2 } from '../common/num.js';
 import { priceBill } from '../common/pricing.js';
 import { addDays } from '../common/time.js';
@@ -46,7 +46,7 @@ export class DocsController {
       const lines = b.items.map(i => {
         const p = products.get(i.productId)!, fair = n(party.rates.find(r => r.productId === p.id)?.rate ?? p.basePrice), rate = r2(i.rate ?? fair);
         if (Math.abs(rate - fair) > 0.004 && !can(me, 'canEditRate')) throw new BadRequestException(`${p.name}: rate badalne ki permission nahi hai`);
-        return { productId: p.id, name: p.name, hsnCode: p.hsnCode, unit: p.unit, quantity: i.quantity, rate, gstRate: n(p.gstRate) };
+        return { productId: p.id, name: p.name, hsnCode: p.hsnCode, unit: p.unit, quantity: i.quantity, rate, gstRate: taxRate(me.shop, n(p.gstRate)) };
       });
       if (b.discount > 0 && !can(me, 'canGiveDiscount')) throw new BadRequestException('Discount dene ki permission nahi hai');
       const config = await tx.shopConfig.findUnique({ where: { adminId: me.shopId } });

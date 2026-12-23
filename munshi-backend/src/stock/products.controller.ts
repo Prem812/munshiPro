@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { n, r2, r3, sum } from '../common/num.js';
+import { taxRate } from '../common/gst.js';
 import { istDate, istEnd, istMonth, istStart, thisMonth } from '../common/time.js';
 import { can, Me, MeParam, Perm, Roles, Zod, ZodPatch } from '../core/http.js';
 import { PlanService } from '../core/plan.service.js';
@@ -68,12 +69,13 @@ export class ProductsController {
   /** A customer sees only shops that know them, and never cost or batches */
   private async forCustomer(me: Me, adminId?: string, search = '') {
     if (!adminId || !await this.db.party.findFirst({ where: { adminId, userId: me.id } })) throw new ForbiddenException('Is dukaan se aap jude nahi hain');
+    const shop = await this.db.user.findUniqueOrThrow({ where: { id: adminId } });
     const rows = await this.db.product.findMany({
       where: { adminId, isActive: true, basePrice: { gt: 0 }, name: { contains: search, mode: 'insensitive' } }, include: withStock, orderBy: { name: 'asc' }, take: 2000,
     });
     return rows.map(p => {
       const v = productView(p);
-      return { id: p.id, name: p.name, brand: p.brand, category: p.category, unit: p.unit, basePrice: p.basePrice, gstRate: p.gstRate, stock: v.sellableStock };
+      return { id: p.id, name: p.name, brand: p.brand, category: p.category, unit: p.unit, basePrice: p.basePrice, gstRate: taxRate(shop, n(p.gstRate)), stock: v.sellableStock };
     });
   }
 
@@ -169,7 +171,7 @@ export class ProductsController {
     if (l.locationId) return l.locationId;
     if (!l.name) return undefined;
     const main = await this.stock.defaultLocation(tx, shopId);
-    const row = await tx.location.upsert({ where: { adminId_storeId_name: { adminId: shopId, storeId: main.storeId, name: l.name } }, create: { adminId: shopId, storeId: main.storeId, name: l.name, description: l.description }, update: {} });
+    const row = await tx.location.upsert({ where: { adminId_storeId_name: { adminId: shopId, storeId: main.storeId, name: l.name } }, create: { adminId: shopId, storeId: main.storeId, name: l.name, description: l.description }, update: { isActive: true } });
     return row.id;
   }
   private async addSerials(tx: Tx, shopId: string, productId: string, serials: string[]) {
@@ -295,6 +297,13 @@ export class ProductsController {
     if (!OUT_TYPES.includes(b.type)) throw new BadRequestException('Stock-out ka type galat hai');
     await this.db.atomic(async tx => {
       const p = (await this.stock.lock(tx, me.shopId, [id])).get(id)!;
+      const listed = p.trackSerial ? await tx.serialNumber.count({ where: { adminId: me.shopId, productId: id, status: 'IN_STOCK' } }) : 0;
+      if (b.serials?.length || listed > n(p.stock) - b.qty) {
+        // The IMEI that is broken or stolen must not be offered for sale again
+        if (b.serials?.length !== b.qty) throw new BadRequestException(`${p.name}: jo ${b.qty} piece nikal raha hai uska serial/IMEI daalein`);
+        const { count } = await tx.serialNumber.updateMany({ where: { adminId: me.shopId, productId: id, serial: { in: b.serials }, status: 'IN_STOCK' }, data: { status: 'SCRAPPED' } });
+        if (count !== b.qty) throw new BadRequestException('Ye serial number stock me nahi hai');
+      }
       await this.stock.take(tx, p, b.qty, { type: b.type, userId: me.id, locationId: b.locationId, batchId: b.batchId, reason: b.reason, referenceNo: b.referenceNo, allowExpired: true });
     });
     return this.view(me, id);
@@ -319,12 +328,30 @@ export class LocationsController {
   @Get() @Perm('canViewInventory', 'canBill', 'canManagePurchases')
   async list(@MeParam() me: Me) {
     await this.db.atomic(tx => this.stock.defaultLocation(tx, me.shopId));
-    return this.db.location.findMany({ where: { adminId: me.shopId }, include: { store: { select: { id: true, name: true } } }, orderBy: { name: 'asc' } });
+    return this.db.location.findMany({ where: { adminId: me.shopId, isActive: true }, include: { store: { select: { id: true, name: true } } }, orderBy: [{ store: { isMain: 'desc' } }, { name: 'asc' }] });
   }
   @Post() @Perm('canManageInventory')
   async add(@MeParam() me: Me, @Body(new Zod(z.object({ name: z.string().trim().min(1).max(60), description: text, storeId: text }))) b: { name: string; description?: string; storeId?: string }) {
     const { storeId } = await this.db.atomic(tx => this.stock.defaultLocation(tx, me.shopId, b.storeId));
-    return this.db.location.create({ data: { adminId: me.shopId, storeId, name: b.name, description: b.description } });
+    const old = await this.db.location.findUnique({ where: { adminId_storeId_name: { adminId: me.shopId, storeId, name: b.name } } });
+    if (old?.isActive) throw new BadRequestException('Is store me ye jagah pehle se hai');
+    return old ? this.db.location.update({ where: { id: old.id }, data: { isActive: true, description: b.description } }) : this.db.location.create({ data: { adminId: me.shopId, storeId, name: b.name, description: b.description } });
+  }
+  @Put(':id') @Perm('canManageInventory')
+  async rename(@MeParam() me: Me, @Param('id') id: string, @Body(new Zod(z.object({ name: z.string().trim().min(1).max(60), description: text }))) b: { name: string; description?: string }) {
+    const { count } = await this.db.location.updateMany({ where: { id, adminId: me.shopId, isActive: true }, data: { name: b.name, description: b.description ?? null } });
+    if (!count) throw new NotFoundException('Jagah nahi mili');
+    return { message: 'Naam badal gaya' };
+  }
+  @Delete(':id') @Perm('canManageInventory')
+  async remove(@MeParam() me: Me, @Param('id') id: string) {
+    const loc = await this.db.location.findFirst({ where: { id, adminId: me.shopId, isActive: true } });
+    if (!loc) throw new NotFoundException('Jagah nahi mili');
+    const left = await this.db.stockBatch.findFirst({ where: { locationId: id, quantity: { gt: 0 } }, include: { product: { select: { name: true } } } });
+    if (left) throw new BadRequestException(`Yahan abhi maal hai (${left.product.name}). Pehle transfer karein.`);
+    if (await this.db.location.count({ where: { storeId: loc.storeId, isActive: true } }) === 1) throw new BadRequestException('Har store me kam se kam ek jagah chahiye');
+    await this.db.location.update({ where: { id }, data: { isActive: false } });   // old stock history still points here
+    return { message: 'Jagah hata di' };
   }
   @Get('products') @Perm('canViewInventory', 'canBill')
   async products(@MeParam() me: Me) {

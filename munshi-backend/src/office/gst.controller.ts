@@ -2,9 +2,9 @@ import { BadRequestException, Body, Controller, Get, NotFoundException, Param, P
 import { Prisma, User } from '@prisma/client';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { stateCode } from '../common/gst.js';
+import { ewayLimit, gstMode, IN_RETURN, setOff, stateCode, taxedOnMrp } from '../common/gst.js';
 import { n, r2, sum } from '../common/num.js';
-import { indianDate, istEnd, istMonth, istStart, istDate, thisMonth } from '../common/time.js';
+import { fyRange, fyStart, indianDate, istEnd, istMonth, istStart, istDate, thisMonth } from '../common/time.js';
 import { Feature, Me, MeParam, Roles, Zod } from '../core/http.js';
 import { PrismaService } from '../core/prisma.service.js';
 
@@ -29,8 +29,8 @@ export class GstController {
   private async load(shopId: string, m: string): Promise<[Inv[], Note[]]> {
     const [gte, lt] = istMonth(m), date = { gte, lt };
     return Promise.all([
-      this.db.invoice.findMany({ where: { adminId: shopId, date }, include: { items: true, party: true }, orderBy: [{ date: 'asc' }, { invoiceNumber: 'asc' }] }),
-      this.db.creditNote.findMany({ where: { adminId: shopId, date }, include: { invoice: true }, orderBy: { date: 'asc' } }),
+      this.db.invoice.findMany({ where: { adminId: shopId, date, docType: { in: IN_RETURN } }, include: { items: true, party: true }, orderBy: [{ date: 'asc' }, { invoiceNumber: 'asc' }] }),
+      this.db.creditNote.findMany({ where: { adminId: shopId, date, gstAdjust: true, invoice: { docType: { in: IN_RETURN } } }, include: { invoice: true }, orderBy: { date: 'asc' } }),
     ]);
   }
   private hsn(invoices: Inv[], notes: Note[] = []) {
@@ -56,7 +56,38 @@ export class GstController {
     const t = (f: 'totalTaxable' | 'totalCgst' | 'totalSgst' | 'totalIgst' | 'grandTotal', g: 'taxable' | 'cgst' | 'sgst' | 'igst' | 'total') => r2(sum(inv, i => i[f]) - sum(cn, c => c[g]));
     return { taxable: t('totalTaxable', 'taxable'), cgst: t('totalCgst', 'cgst'), sgst: t('totalSgst', 'sgst'), igst: t('totalIgst', 'igst'), total: t('grandTotal', 'total') };
   }
-  private needGstin(s: User) { if (!s.gstin) throw new PreconditionFailedException('Pehle Settings me apna GSTIN daalein'); }
+  private needGstin(s: User) {
+    if (!s.gstin) throw new PreconditionFailedException('Pehle Settings me apna GSTIN daalein');
+    if (gstMode(s) === 'COMPOSITION') throw new PreconditionFailedException('Composition dukaan GSTR-1/3B nahi bharti. CMP-08 dekhein.');
+  }
+  /** What the portal or an officer would object to, before the return is uploaded */
+  private async problems(me: Me, m: string, inv: Inv[], cn: Note[]) {
+    const [y0] = fyRange(fyStart(istMonth(m)[0]) - 1), lines = inv.flatMap(v => v.items.map(i => ({ ...i, no: v.invoiceNumber, b2b: !!v.partyGstin })));
+    const sales = await this.db.invoice.groupBy({ by: ['isInterState'], where: { adminId: me.shopId, date: { gte: y0, lt: istMonth(m)[1] } }, _sum: { totalTaxable: true } });
+    const big = sum(sales, s => s._sum.totalTaxable) > 5e7, digits = big ? 6 : 4, names = (a: { name: string }[]) => [...new Set(a.map(i => i.name))];
+    const out: { level: 'ERROR' | 'WARN'; text: string; items: string[] }[] = [];
+    const say = (level: 'ERROR' | 'WARN', text: string, items: string[]) => { if (items.length) out.push({ level, text, items: items.slice(0, 50) }); };
+    const badHsn = lines.filter(i => !/^\d{4,8}$/.test(i.hsnCode || '') || i.hsnCode!.length % 2 || i.hsnCode!.length < digits);
+    say('ERROR', `GSTIN wale bill me HSN code nahi hai ya ${digits} digit se kam hai. Portal file wapas kar dega.`, names(badHsn.filter(i => i.b2b)));
+    say('WARN', `HSN code nahi hai ya ${digits} digit se kam hai (bina GSTIN wale bill).`, names(badHsn.filter(i => !i.b2b)));
+    say('WARN', 'Is GST rate ka slab ab aam taur par nahi hai (0, 5, 18, 40 aur 0.25, 3). CA se rate pakka karein.', names(lines.filter(i => ![0, 0.25, 1.5, 3, 5, 18, 40].includes(n(i.gstRate)))));
+    say('ERROR', 'Pan masala, cigarette, tambaku par 1 Feb 2026 se GST chhapi MRP par lagta hai (rule 31D). Ye app bikri ke daam par lagata hai, isliye in bill ka tax CA se theek karwayein.', names(lines.filter(i => taxedOnMrp(i.hsnCode))));
+    if (big) say('WARN', '₹5 crore se zyada turnover par GSTIN wale bill ka e-invoice (IRN) zaroori hai.', inv.filter(i => i.partyGstin && !i.irn && i.docType !== 'BILL_OF_SUPPLY').map(i => i.invoiceNumber));
+    const late = await this.db.creditNote.findMany({ where: { adminId: me.shopId, gstAdjust: false, date: { gte: istMonth(m)[0], lt: istMonth(m)[1] } }, select: { number: true } });
+    say('WARN', 'Ye credit note 30 November ki seema ke baad ke hain. Return me shamil nahi, inka GST kam nahi hoga.', late.map(c => c.number));
+    return out;
+  }
+  @Get('cmp08') @Roles('ADMIN')
+  async cmp08(@MeParam() me: Me, @Query('year') y: string, @Query('quarter') quarter: string) {
+    const year = Number(y) || fyStart(), k = Math.min(Math.max(Number(String(quarter).replace(/\D/g, '')) || 1, 1), 4), month = (d: number) => new Date(Date.UTC(year, 3 + (k - 1) * 3 + d, 1)).toISOString().slice(0, 7);
+    const date = { gte: istMonth(month(0))[0], lt: istMonth(month(2))[1] };
+    // Traders pay on taxable goods only (0% goods are left out), and the rate is the shop's own cost: half CGST, half SGST
+    const [rows, cn] = await Promise.all([this.db.invoiceItem.findMany({ where: { invoice: { adminId: me.shopId, docType: 'COMPOSITION', date } }, include: { product: { select: { gstRate: true } } } }), this.db.creditNote.findMany({ where: { adminId: me.shopId, date, gstAdjust: true, invoice: { docType: 'COMPOSITION' } } })]);
+    const rate = new Map((await this.db.product.findMany({ where: { adminId: me.shopId }, select: { id: true, gstRate: true } })).map(p => [p.id, n(p.gstRate)])), back = cn.flatMap(c => c.items as any[]);
+    const taxable = r2(sum(rows.filter(i => n(i.product.gstRate) > 0), i => i.total) - sum(back.filter(i => (rate.get(i.productId) ?? 0) > 0), i => i.total)), exempt = r2(sum(rows, i => i.total) - sum(back, i => i.total) - taxable), half = r2(taxable * 0.005);
+    const due = new Date(Date.UTC(year, 3 + k * 3, 18));
+    return { period: `Q${k} FY ${year}-${String(year + 1).slice(2)} (${period(month(0))} - ${period(month(2))})`, taxable, exempt, cgst: half, sgst: half, total: r2(half * 2), dueDate: due.toISOString().slice(0, 10) };
+  }
 
   @Get('filing-config') @Roles('ADMIN')
   config(@MeParam() me: Me) { return { gstin: me.shop.gstin, hasApiKey: false }; }   // direct filing needs a GSP contract; the JSON below is uploaded on the GST portal
@@ -74,7 +105,7 @@ export class GstController {
       firmName: me.shop.firmName, gstin: me.shop.gstin, month: m, period: period(m), generatedAt: new Date(), invoiceCount: inv.length, totals: this.totals(inv, cn),
       b2b: b2b.map(i => this.row(i, 'B2B')), b2cl: b2cl.map(i => this.row(i, 'B2C')), b2cs: b2cs.map(i => this.row(i, 'B2CS')),
       creditNotes: cn.map(c => ({ number: c.number, date: indianDate(c.date), invoiceNumber: c.invoice.invoiceNumber, partyName: c.invoice.partyFirmName || c.invoice.partyName, gstin: c.invoice.partyGstin, taxable: c.taxable, cgst: c.cgst, sgst: c.sgst, igst: c.igst, total: c.total })),
-      hsnSummary: this.hsn(inv, cn),
+      hsnSummary: this.hsn(inv, cn), issues: await this.problems(me, m, inv, cn),
     };
   }
 
@@ -90,7 +121,17 @@ export class GstController {
     const nil = (inter: boolean) => r2(sum(inv.filter(i => i.isInterState === inter), i => zero(i.items)) - sum(cn.filter(c => c.invoice.isInterState === inter), c => zero(c.items)));
     const part = (f: (i: { partyGstin: string | null; isInterState: boolean }) => boolean) => r2(sum(inv.filter(f), i => i.totalTaxable) - sum(cn.filter(c => f(c.invoice)), c => c.taxable));
     const itc = { taxable: r2(n(buy._sum.taxableAmount) - n(dn._sum.taxable)), cgst: r2(n(buy._sum.cgst) - n(dn._sum.cgst)), sgst: r2(n(buy._sum.sgst) - n(dn._sum.sgst)), igst: r2(n(buy._sum.igst) - n(dn._sum.igst)) };
+    // Table 3.2: sales to other states without GSTIN, state by state
+    const far = new Map<string, { state: string; code: string; taxable: number; igst: number }>();
+    const addFar = (v: { partyGstin: string | null; isInterState: boolean; partyState: string | null }, items: unknown, sign: number) => {
+      if (v.partyGstin || !v.isInterState) return;
+      const code = stateCode(v.partyState), x = far.get(code) ?? { state: v.partyState || '-', code, taxable: 0, igst: 0 };
+      for (const i of (items as any[]).filter(i => n(i.gstRate) > 0)) { x.taxable += sign * n(i.taxableAmt); x.igst += sign * n(i.igstAmt); }
+      if (x.taxable || far.has(code)) far.set(code, x);
+    };
+    inv.forEach(i => addFar(i, i.items, 1)); cn.forEach(c => addFar(c.invoice, c.items, -1));
     return {
+      payable: setOff({ i: t.igst, c: t.cgst, s: t.sgst }, { i: itc.igst, c: itc.cgst, s: itc.sgst }), interStateUnregistered: [...far.values()].map(x => ({ ...x, taxable: r2(x.taxable), igst: r2(x.igst) })).sort((a, b) => a.code.localeCompare(b.code)),
       firmName: me.shop.firmName, gstin: me.shop.gstin, period: period(m), invoiceCount: inv.length, totalSales: t.total, totalTaxable: t.taxable, totalCgst: t.cgst, totalSgst: t.sgst, totalIgst: t.igst, totalTax: r2(t.cgst + t.sgst + t.igst),
       b2bTaxable: part(i => !!i.partyGstin), b2cTaxable: part(i => !i.partyGstin), nilTaxable: r2(nil(false) + nil(true)), intraStateTaxable: r2(part(i => !i.isInterState) - nil(false)), interStateTaxable: r2(part(i => i.isInterState) - nil(true)), itc: { ...itc, total: r2(itc.cgst + itc.sgst + itc.igst) },
     };
@@ -112,8 +153,8 @@ export class GstController {
     const m = this.month(q), [gte, lt] = istMonth(m);
     const [shops, inv, cn] = await Promise.all([
       this.db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true, firmName: true, gstin: true, mobile: true } }),
-      this.db.invoice.groupBy({ by: ['adminId'], where: { date: { gte, lt } }, _count: true, _sum: { totalTaxable: true, totalCgst: true, totalSgst: true, totalIgst: true, grandTotal: true } }),
-      this.db.creditNote.groupBy({ by: ['adminId'], where: { date: { gte, lt } }, _sum: { taxable: true, cgst: true, sgst: true, igst: true, total: true } }),
+      this.db.invoice.groupBy({ by: ['adminId'], where: { date: { gte, lt }, docType: { in: IN_RETURN } }, _count: true, _sum: { totalTaxable: true, totalCgst: true, totalSgst: true, totalIgst: true, grandTotal: true } }),
+      this.db.creditNote.groupBy({ by: ['adminId'], where: { date: { gte, lt }, gstAdjust: true, invoice: { docType: { in: IN_RETURN } } }, _sum: { taxable: true, cgst: true, sgst: true, igst: true, total: true } }),
     ]);
     const adminSummaries = shops.map(s => {
       const i = inv.find(x => x.adminId === s.id), c = cn.find(x => x.adminId === s.id)?._sum;
@@ -163,8 +204,11 @@ export class GstController {
     inv.filter(i => !i.partyGstin && !big(i)).forEach(i => addSmall(i, i.items, 1));
     cn.filter(c => !c.invoice.partyGstin && !big(c.invoice)).forEach(c => addSmall(c.invoice, c.items as any[], -1));
     const hsnRow = (h: any, k: number) => ({ hsn_sc: h.hsn, num: k + 1, desc: String(h.description).slice(0, 30), ...(String(h.hsn).startsWith('99') ? { uqc: 'NA', qty: 0 } : { uqc: h.uqc, qty: h.quantity }), rt: h.gstRate, txval: h.taxable, iamt: h.igst, camt: h.cgst, samt: h.sgst, csamt: 0 });
-    const docs = (rows: { no: string }[], num: number) => rows.length ? [{ doc_num: num, docs: [{ num: 1, from: rows[0].no, to: rows[rows.length - 1].no, totnum: rows.length, cancel: 0, net_issue: rows.length }] }] : [];
-    const sorted = (a: string[]) => a.sort().map(no => ({ no }));
+    // One row per number series: a changed prefix starts a new one, and 10000 comes after 9999
+    const docs = (all: string[], num: number) => all.length ? [{ doc_num: num, docs: group(all, no => no.slice(0, no.lastIndexOf('-'))).map(([, a], k) => {
+      const s = a.sort((x, y) => Number(x.slice(x.lastIndexOf('-') + 1)) - Number(y.slice(y.lastIndexOf('-') + 1)));
+      return { num: k + 1, from: s[0], to: s[s.length - 1], totnum: s.length, cancel: 0, net_issue: s.length };
+    }) }] : [];
     const out = {
       gstin: me.shop.gstin, fp: `${m.slice(5)}${m.slice(0, 4)}`, version: 'GST3.2.2', hash: 'hash',
       b2b: group(inv.filter(i => i.partyGstin && hasTax(i)), i => i.partyGstin!).map(([ctin, rows]) => ({ ctin, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), pos: pos(i.partyState), rchrg: 'N', inv_typ: 'R', itms: itms(i.items, i.isInterState) })) })),
@@ -174,7 +218,7 @@ export class GstController {
       cdnur: cn.filter(c => big(c.invoice) && hasTax(c)).map(c => ({ typ: 'B2CL', ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), itms: itms(c.items as any[], true) })),
       nil: { inv: [...nil].map(([sply_ty, v]) => ({ sply_ty, expt_amt: 0, nil_amt: r2(v), ngsup_amt: 0 })) },
       hsn: { hsn_b2b: this.hsn(inv.filter(i => i.partyGstin), cn.filter(c => c.invoice.partyGstin)).map(hsnRow), hsn_b2c: this.hsn(inv.filter(i => !i.partyGstin), cn.filter(c => !c.invoice.partyGstin)).map(hsnRow) },
-      doc_issue: { doc_det: [...docs(sorted(inv.map(i => i.invoiceNumber)), 1), ...docs(sorted(cn.map(c => c.number)), 5)] },
+      doc_issue: { doc_det: [...docs(inv.map(i => i.invoiceNumber), 1), ...docs(cn.map(c => c.number), 5)] },
     };
     res.type('application/json').attachment(`GSTR1_${me.shop.gstin}_${m}.json`).send(JSON.stringify(Object.fromEntries(Object.entries(out).filter(([, v]) => !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && v !== null && 'inv' in v && !v.inv.length))), null, 1));
   }
@@ -189,7 +233,7 @@ export class GstController {
   async status(@MeParam() me: Me, @Param('id') id: string) {
     const i = await this.invoice(me, id);
     return {
-      isEligible: { eInvoice: !!i.partyGstin && !!me.shop.gstin, eWayBill: n(i.grandTotal) > 50000 }, invoice: { id: i.id, invoiceNumber: i.invoiceNumber, date: i.date, grandTotal: i.grandTotal }, missing: this.missing(me.shop, i),
+      isEligible: { eInvoice: !!i.partyGstin && gstMode(me.shop) === 'REGULAR' && i.docType !== 'BILL_OF_SUPPLY', eWayBill: n(i.grandTotal) > ewayLimit(me.shop.state, i.isInterState), eWayLimit: ewayLimit(me.shop.state, i.isInterState) }, invoice: { id: i.id, invoiceNumber: i.invoiceNumber, date: i.date, grandTotal: i.grandTotal }, missing: this.missing(me.shop, i),
       eInvoice: i.irn ? { irn: i.irn, ackNo: i.ackNo, ackDate: i.ackDate } : null, eWayBill: i.eWayBillNo ? { no: i.eWayBillNo, expiry: i.eWayBillExpiry } : null,
     };
   }
@@ -214,6 +258,7 @@ export class GstController {
   async eInvoice(@MeParam() me: Me, @Param('id') id: string) {
     const i = await this.invoice(me, id), s = me.shop;
     if (!s.gstin) throw new PreconditionFailedException('Pehle Settings me apna GSTIN daalein');
+    if (!IN_RETURN.includes(i.docType) || i.docType === 'BILL_OF_SUPPLY') throw new BadRequestException('E-invoice sirf tax invoice ka hota hai, bill of supply ka nahi');
     if (!i.partyGstin) throw new BadRequestException('E-invoice sirf GSTIN wale customer (B2B) ke liye hota hai');
     const missing = this.missing(s, i);
     const json = [{
@@ -245,7 +290,7 @@ export class GstController {
     const json = {
       version: '1.0.0621',
       billLists: [{
-        userGstin: s.gstin || 'URP', supplyType: 'O', subSupplyType: 1, docType: 'INV', docNo: i.invoiceNumber, docDate: indianDate(i.date), transType: 1,
+        userGstin: s.gstin || 'URP', supplyType: 'O', subSupplyType: 1, docType: ['TAX_INVOICE', 'INVOICE_CUM_BILL'].includes(i.docType) ? 'INV' : 'BIL', docNo: i.invoiceNumber, docDate: indianDate(i.date), transType: 1,
         fromGstin: s.gstin || 'URP', fromTrdName: s.firmName || '', fromAddr1: s.address || '', fromAddr2: '', fromPlace: s.state || '', fromPincode: this.pin(s.address), fromStateCode: Number(from), actualFromStateCode: Number(from),
         toGstin: i.partyGstin || 'URP', toTrdName: i.partyFirmName || i.partyName, toAddr1: i.partyAddress || '', toAddr2: '', toPlace: i.partyState || '', toPincode: this.pin(i.partyAddress), toStateCode: Number(to), actualToStateCode: Number(to),
         totalValue: n(i.totalTaxable), cgstValue: n(i.totalCgst), sgstValue: n(i.totalSgst), igstValue: n(i.totalIgst), cessValue: 0, TotNonAdvolVal: 0, OthValue: n(i.roundOff), totInvValue: n(i.grandTotal),

@@ -1,11 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { isValidGstin } from '../src/common/gst.js';
+import { docTypeOf, ewayLimit, gstMode, isValidGstin, setOff, taxedOnMrp } from '../src/common/gst.js';
 import { r2 } from '../src/common/num.js';
 import { priceBill, returnShare } from '../src/common/pricing.js';
 import { financialYear, istMonth } from '../src/common/time.js';
 import { priceBill as screenPrice } from '../../munshi-frontend/src/utils/billMath.js';
 
 const line = (rate: number, quantity: number, gstRate: number) => ({ rate, quantity, gstRate });
+
+describe('GST rules', () => {
+  it('uses credit in the legal order', () => {
+    // IGST credit goes where the shop's own CGST/SGST credit will not reach
+    expect(setOff({ i: 100, c: 300, s: 300 }, { i: 500, c: 200, s: 0 })).toMatchObject({ cash: { total: 0 }, creditLeft: { total: 0 } });
+    // CGST credit never pays SGST
+    expect(setOff({ i: 0, c: 0, s: 100 }, { i: 0, c: 100, s: 0 })).toMatchObject({ cash: { sgst: 100, total: 100 }, creditLeft: { cgst: 100 } });
+    expect(setOff({ i: 100, c: 0, s: 0 }, { i: 0, c: 60, s: 60 })).toMatchObject({ cash: { total: 0 }, creditLeft: { sgst: 20 } });
+    for (let k = 0; k < 500; k++) {
+      const v = () => Math.round(Math.random() * 1000), d = { i: v(), c: v(), s: v() }, c = { i: v(), c: v(), s: v() }, r = setOff(d, c);
+      expect(r.cash.total - r.creditLeft.total).toBeCloseTo(d.i + d.c + d.s - c.i - c.c - c.s, 2);
+      if (r.creditLeft.igst > 0) expect(r.cash.total).toBe(0);
+    }
+  });
+  it('knows who may charge tax, which paper, which goods and limits', () => {
+    expect([gstMode({}), gstMode({ gstin: 'x' }), gstMode({ gstin: 'x', gstScheme: 'COMPOSITION' }), gstMode({ gstScheme: 'COMPOSITION' })]).toEqual(['NONE', 'REGULAR', 'COMPOSITION', 'NONE']);
+    expect([docTypeOf('REGULAR', [0, 0], false), docTypeOf('REGULAR', [0, 5], false), docTypeOf('REGULAR', [0, 5], true), docTypeOf('NONE', [0], false)]).toEqual(['BILL_OF_SUPPLY', 'INVOICE_CUM_BILL', 'TAX_INVOICE', 'NON_GST']);
+    expect(['24022090', '21069020', '24039990', '24031921', '24031929', '1701'].map(taxedOnMrp)).toEqual([true, true, true, false, false, false]);
+    expect([ewayLimit('Madhya Pradesh'), ewayLimit('Madhya Pradesh', true), ewayLimit('Gujarat')]).toEqual([100000, 50000, 50000]);
+  });
+});
 
 describe('bill total', () => {
   it('takes the discount out before GST', () => {

@@ -3,6 +3,7 @@
 // The database is WIPED. Without TEST_DATABASE_URL this file is skipped.
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import pg from 'pg';
@@ -286,6 +287,134 @@ describe.skipIf(!DB)('server', () => {
     await no(400, sa, 'PATCH', '/users/superadmin/maintenance', { enabled: true }); await ok(sa, 'PATCH', '/users/superadmin/maintenance', { enabled: true, password: 'super1234' }); await no(503, A, 'GET', '/products'); expect((await ok('', 'GET', '/users/maintenance')).enabled).toBe(true); await ok(sa, 'PATCH', '/users/superadmin/maintenance', { enabled: false, password: 'super1234' });
     await ok(sa, 'POST', '/sa-employees', { name: 'S', mobile: '9777777777', password: 'sales1234', saRole: 'SALES' }); const S = await login('9777777777', 'sales1234'); await ok(S, 'POST', '/crm/leads', { name: 'L', mobile: '9888888888' }); await no(400, S, 'GET', '/users/admins'); await no(400, S, 'POST', '/plans/seed');
     await ok(sa, 'PUT', `/users/admin/${(await sql.query(`SELECT id FROM "User" WHERE mobile='9222222222'`)).rows[0].id}/subscription`, { planType: 'PRO', expiryDate: '2020-01-01' }); await no(403, B, 'POST', '/invoices', bill([{ productId: 'x', quantity: 1 }]));
+  });
+
+  describe('government rules', () => {
+    let C: string, D: string;
+    const shop = async (mobile: string, prefix: string, gstin?: string) => { await ok(sa, 'POST', '/users/admin', { mobile, password: 'first1234', firmPrefix: prefix, name: prefix }); const t = await login(mobile, 'first1234'); await ok(t, 'PUT', '/users/admin/onboarding', { newPassword: 'owner1234', name: 'Owner', firmName: prefix, gstin }); return t; };
+    const item = (t: string, o: object = {}) => ok(t, 'POST', '/products', { name: 'Item', unit: 'PCS', purchasePrice: 80, basePrice: 100, gstRate: 18, stock: 5000, hsnCode: '3401', ...o });
+    beforeAll(async () => { C = await shop('9333333331', 'CCC', '23AAPFU0939F1Z3'); D = await shop('9333333332', 'DDD'); });
+
+    it('only a regular GST shop charges GST; every bill carries its legal name', async () => {
+      const make = async (t: string, items: object[], o: object = {}) => (await ok(t, 'POST', '/invoices', bill(items, o))).invoice;
+      const [c, d] = [await item(C), await item(D)], free = await item(C, { name: 'Milk', gstRate: 0, hsnCode: '0401' });
+      expect(await make(C, [{ productId: c.id, quantity: 1 }])).toMatchObject({ docType: 'TAX_INVOICE', grandTotal: 118 });
+      expect((await make(C, [{ productId: free.id, quantity: 1 }])).docType).toBe('BILL_OF_SUPPLY'); expect((await make(C, [{ productId: free.id, quantity: 1 }, { productId: c.id, quantity: 1 }])).docType).toBe('INVOICE_CUM_BILL');
+      expect(await make(D, [{ productId: d.id, quantity: 1 }])).toMatchObject({ docType: 'NON_GST', grandTotal: 100, totalCgst: 0 }); await no(412, D, 'GET', '/gst-return/gstr1');
+      expect((await ok(D, 'POST', '/quotations', bill([{ productId: d.id, quantity: 1 }]))).grandTotal).toBe(100);
+      await ok(C, 'PUT', '/settings/profile', { gstScheme: 'COMPOSITION' }); expect((await ok(C, 'GET', '/settings/bill')).profile.gstMode).toBe('COMPOSITION');
+      const i = await make(C, [{ productId: c.id, quantity: 10 }, { productId: free.id, quantity: 1 }]); expect(i).toMatchObject({ docType: 'COMPOSITION', grandTotal: 1100, totalCgst: 0 });
+      expect(await no(400, C, 'POST', '/invoices', bill([{ productId: c.id, quantity: 1 }], { customerState: 'Gujarat' }))).toContain('Composition'); await no(400, C, 'POST', `/gst-return/e-invoice/${i.id}`); await no(412, C, 'GET', '/gst-return/gstr3b');
+      const m = Number(day(0).slice(5, 7)), fy = Number(day(0).slice(0, 4)) - (m < 4 ? 1 : 0), quarter = Math.floor(((m + 8) % 12) / 3) + 1;
+      expect(await ok(C, 'GET', `/gst-return/cmp08?year=${fy}&quarter=${quarter}`)).toMatchObject({ taxable: 1000, exempt: 100, cgst: 5, sgst: 5, total: 10 });
+      await ok(C, 'PUT', '/settings/profile', { gstScheme: 'REGULAR' }); expect((await ok(C, 'GET', '/gst-return/gstr1')).totals.taxable).toBe(400);   // the composition bill stays out
+    });
+
+    it('50,000 needs an address, 2 lakh cash is refused, supplier cash over 10,000 is flagged', async () => {
+      const p = await item(C, { name: 'Fridge', basePrice: 50000 }), one = [{ productId: p.id, quantity: 1 }], who = { customerMobile: '9811111111', customerName: 'Big' };
+      expect(await no(400, C, 'POST', '/invoices', bill(one, { ...who, paymentMode: 'UPI' }))).toContain('pata');
+      await ok(C, 'POST', '/invoices', bill(one, { ...who, customerAddress: '1 Road, Bhopal', paymentMode: 'UPI' }));
+      expect(await no(400, C, 'POST', '/invoices', bill([{ productId: p.id, quantity: 4 }], who))).toContain('2 lakh');
+      const { invoice: u } = await ok(C, 'POST', '/invoices', bill([{ productId: p.id, quantity: 4 }], { ...who, fullPayment: false, paidAmount: 0 }));
+      await ok(C, 'POST', `/invoices/${u.id}/pay`, { amount: 150000, paymentMode: 'CASH' }); expect(await no(400, C, 'POST', `/invoices/${u.id}/pay`, { amount: 50000, paymentMode: 'CASH' })).toContain('2 lakh'); await ok(C, 'POST', `/invoices/${u.id}/pay`, { amount: 50000, paymentMode: 'UPI' });
+      const s = await ok(C, 'POST', '/purchases/suppliers', { name: 'S', mobile: '9444444444' }); expect((await ok(C, 'POST', `/purchases/suppliers/${s.id}/payment`, { amount: 10000 })).warning).toBeUndefined();
+      const r = await ok(C, 'POST', `/purchases/suppliers/${s.id}/payment`, { amount: 1 }); expect(r.warning).toContain('10,000'); await ok(C, 'DELETE', `/purchases/payments/${r.id}`); expect((await ok(C, 'GET', `/purchases/suppliers/${s.id}/ledger`)).totalPaid).toBe(10000);
+    });
+
+    it('returns: state-wise 3.2, credit order, checks before upload, late credit note', async () => {
+      const p = await item(C, { name: 'Cloth', hsnCode: '52', gstRate: 5 }), t = await item(C, { name: 'Cigarette', hsnCode: '24022090', gstRate: 40 });
+      await ok(C, 'POST', '/invoices', bill([{ productId: p.id, quantity: 10 }], { customerMobile: '9822222222', customerState: 'Gujarat' })); const { invoice: b2b } = await ok(C, 'POST', '/invoices', bill([{ productId: p.id, quantity: 1 }, { productId: t.id, quantity: 1 }], { customerMobile: '9833333333', customerGstin: '27AAPFU0939F1ZV' }));
+      const g3 = await ok(C, 'GET', '/gst-return/gstr3b'); expect(g3.interStateUnregistered).toEqual([{ state: 'Gujarat', code: '24', taxable: 1000, igst: 50 }]); expect(g3.payable.cash.total).toBeCloseTo(g3.totalTax, 2);
+      const g1 = await ok(C, 'GET', '/gst-return/gstr1'); expect(g1.issues.find((x: any) => x.text.includes('HSN code nahi')).items).toEqual(['Cloth']); expect(g1.issues.find((x: any) => x.text.includes('31D')).items).toEqual(['Cigarette']);
+      await sql.query(`UPDATE "Invoice" SET date = now() - interval '3 years' WHERE id = $1`, [b2b.id]);
+      const before = (await ok(C, 'GET', '/gst-return/gstr3b')).totalTax, r = await ok(C, 'POST', `/invoices/${b2b.id}/return`, { items: [{ itemId: b2b.items[0].id, qty: 1 }] }); expect(r.message).toContain('purana'); expect(r.creditNote.gstAdjust).toBe(false); expect((await ok(C, 'GET', '/gst-return/gstr3b')).totalTax).toBe(before);
+    });
+
+    it('salary: paid from the joining day, overtime at twice the rate', async () => {
+      const e = await ok(C, 'POST', '/employees', { name: 'Naya', mobile: '9844444444', monthlySalary: 31000, joiningDate: '2026-10-21' });
+      await ok(C, 'POST', '/employees/attendance/bulk', { entries: [{ employeeId: e.id, date: '2026-10-21', status: 'PRESENT' }, { employeeId: e.id, date: '2026-10-22', status: 'ABSENT' }] });
+      expect(await ok(C, 'POST', '/employees/salary/generate', { employeeId: e.id, month: 10, year: 2026, overtimeHrs: 8 })).toMatchObject({ daysNotJoined: 20, basicPay: 10000, overtimePay: 2000, netPayable: 12000 });
+      expect(await no(400, C, 'POST', '/employees/salary/generate', { employeeId: e.id, month: 9, year: 2026 })).toContain('join');
+    });
+
+    it('racks: per item on a purchase, kept on edit, empty ones can go; a scrapped IMEI is not for sale', async () => {
+      const s = await ok(C, 'POST', '/purchases/suppliers', { name: 'R', mobile: '9444444445', gstin: '27AAPFU0939F1ZV' }), g = await ok(C, 'POST', '/multistore/stores', { name: 'Godown' });
+      const [r1, r2] = [await ok(C, 'POST', '/locations', { name: 'Rack 1' }), await ok(C, 'POST', '/locations', { name: 'Rack 1', storeId: g.id })]; await no(400, C, 'POST', '/locations', { name: 'Rack 1' });
+      const [x, y] = [await item(C, { name: 'X', stock: 0 }), await item(C, { name: 'Y', stock: 0 })], at = async (id: string) => (await ok(C, 'GET', '/products')).find((p: any) => p.id === id).locations.map((l: any) => [l.locationId, l.quantity]);
+      const body = { invoiceNumber: 'R-1', supplierId: s.id, items: [{ productId: x.id, quantity: 4, rate: 50, gstRate: 18, locationId: r1.id }, { productId: y.id, quantity: 6, rate: 70, gstRate: 18, locationId: r2.id }] };
+      const { id } = await ok(C, 'POST', '/purchases', body); expect([await at(x.id), await at(y.id)]).toEqual([[[r1.id, 4]], [[r2.id, 6]]]);
+      const saved = (await ok(C, 'GET', '/purchases')).find((p: any) => p.id === id); expect(saved.items.map((i: any) => i.locationId).sort()).toEqual([r1.id, r2.id].sort());
+      await ok(C, 'PUT', `/purchases/${id}`, { ...body, items: body.items.map(i => ({ ...i, quantity: 1 })) }); expect(await at(y.id)).toEqual([[r2.id, 1]]);
+      await no(409, C, 'POST', '/purchases', { ...body, invoiceNumber: 'r-1' }); await no(400, C, 'POST', '/purchases', { ...body, invoiceNumber: 'R-9', date: day(3) });
+      await ok(C, 'POST', '/purchases', { ...body, invoiceNumber: 'R-2', items: [{ ...body.items[0], rate: 999 }] }); const wrong = (await ok(C, 'GET', '/purchases')).find((p: any) => p.invoiceNumber === 'R-2'); await ok(C, 'DELETE', `/purchases/${wrong.id}`); expect((await ok(C, 'GET', '/products')).find((p: any) => p.id === x.id).purchasePrice).toBe(50);
+      expect(await no(400, C, 'DELETE', `/locations/${r1.id}`)).toContain('maal hai'); await ok(C, 'POST', `/products/${x.id}/transfer`, { fromLocationId: r1.id, toLocationId: r2.id, qty: 1 }); await ok(C, 'DELETE', `/locations/${r1.id}`); expect((await ok(C, 'GET', '/locations')).some((l: any) => l.id === r1.id)).toBe(false); expect(await at(x.id)).toEqual([[r2.id, 1]]);
+      const ph = await item(C, { name: 'Phone', stock: 2, trackSerial: true, serials: ['Z1', 'Z2'] }), loc = (await ok(C, 'GET', '/products')).find((p: any) => p.id === ph.id).locations[0].locationId;
+      await no(400, C, 'POST', `/products/${ph.id}/stock-out`, { type: 'DAMAGE_WRITEOFF', qty: 1, locationId: loc }); await ok(C, 'POST', `/products/${ph.id}/stock-out`, { type: 'DAMAGE_WRITEOFF', qty: 1, locationId: loc, serials: ['Z1'] });
+      expect(await no(400, C, 'POST', '/invoices', bill([{ productId: ph.id, quantity: 1, serials: ['Z1'] }]))).toContain('Z1');
+    });
+
+    it('year for the ITR adds up by hand', async () => {
+      const F = await shop('9333333333', 'FFF', '23AAPFU0939F1Z3'), get = () => ok(F, 'GET', '/reports/annual'), s = await ok(F, 'POST', '/purchases/suppliers', { name: 'S', mobile: '9444444444', gstin: '23AAPFU0939F1Z3' });
+      const p = await item(F, { stock: 10 });   // 800 of old goods
+      await ok(F, 'POST', '/purchases', { invoiceNumber: '1', supplierId: s.id, paidAmount: 11800, items: [{ productId: p.id, quantity: 100, rate: 100, gstRate: 18 }] });
+      const { invoice: i } = await ok(F, 'POST', '/invoices', bill([{ productId: p.id, quantity: 20, rate: 150 }], { payments: [{ mode: 'CASH', amount: 540 }, { mode: 'UPI', amount: 3000 }] }));   // 10 x 80 + 10 x 100 = 1800 cost, 3000 sales
+      await ok(F, 'POST', `/invoices/${i.id}/return`, { items: [{ itemId: i.items[0].id, qty: 2 }] });   // -300 sales, 200 cost back
+      const loc = (await ok(F, 'GET', '/products'))[0].locations[0].locationId; await ok(F, 'POST', `/products/${p.id}/stock-out`, { type: 'DAMAGE_WRITEOFF', qty: 1, locationId: loc }); await ok(F, 'POST', '/expenses', { title: 'Rent', category: 'Rent', amount: 500 });
+      const a = await get(); expect(a.trading).toMatchObject({ opening: 800, purchases: 10000, purchasesWithoutBill: 0, sales: 3000, returns: 300, turnover: 2700, closing: 9100, grossProfit: 1000, stockLost: 100 }); expect(a.netProfit).toBe(500);
+      expect(a.gst).toMatchObject({ output: 486, input: 1800 }); expect(a.receipts).toMatchObject({ CASH: 540 - 354, UPI: 3000 }); expect(a.bigCash).toHaveLength(1); expect(a.presumptive.section).toBe('58');
+      await ok(F, 'POST', `/products/${p.id}/stock-in`, { type: 'PURCHASE_INWARD', qty: 1, unitCost: 100, locationId: loc }); const b = await get(); expect(b.trading.purchasesWithoutBill).toBe(100); expect(b.netProfit).toBe(500);
+      await no(400, F, 'GET', '/reports/annual?fy=2090');
+    });
+  });
+
+  describe('security, every route', () => {
+    const routes: { method: string; path: string; tags: string; pub: boolean }[] = [];
+    beforeAll(async () => {
+      for (const f of readdirSync(path.join(root, 'src'), { recursive: true }).map(String).filter(f => f.endsWith('.ts'))) {
+        const parts = readFileSync(path.join(root, 'src', f), 'utf8').split(/@Controller\((?:'([^']*)')?\)/);
+        for (let k = 1; k < parts.length; k += 2) for (const m of parts[k + 1].matchAll(/((?:@\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*)*)@(Get|Post|Put|Patch|Delete)\((?:'([^']*)')?\)((?:\s*@\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*)/g))
+          routes.push({ method: m[2].toUpperCase(), path: '/' + [parts[k], m[3]].filter(Boolean).join('/'), tags: m[1] + m[4], pub: /@Public/.test(m[1] + m[4]) });
+      }
+      await ok(sa, 'PUT', `/users/admin/${(await sql.query(`SELECT id FROM "User" WHERE mobile='9222222222'`)).rows[0].id}/subscription`, { planType: 'PRO', expiryDate: day(30) });
+    });
+    const url = (p: string, id: string) => p.replace(/:\w+/g, id), none = '00000000-0000-4000-8000-000000000000';
+
+    it('no token, wrong role or missing permission is refused on all of them', async () => {
+      expect(routes.length).toBeGreaterThan(230); expect(routes.filter(r => r.pub).map(r => r.path).sort()).toEqual(['/auth/login', '/auth/passkeys/login/options', '/auth/passkeys/login/verify', '/auth/verify-otp', '/health', '/plans/public', '/users/maintenance']);
+      const e = await ok(A, 'POST', '/employees', { name: 'Zero', mobile: '9855555555', password: 'worker1234', permissions: {} }), Z = await login('9855555555', 'worker1234'), cust = await login('9876543210', 'buyer1234').catch(() => ''); void e; expect(cust).not.toBe('');
+      const bad: string[] = [];
+      for (const r of routes.filter(r => !r.pub)) {
+        const roles = r.tags.match(/@Roles\(([^)]*)\)/)?.[1] ?? '', open = (role: string) => roles.includes(role) || roles.includes('...');
+        const u = url(r.path, none), send = async (t: string) => (await call(t, r.method, u, r.method === 'GET' ? undefined : {})).s;
+        if (await send('') !== 401) bad.push(`${r.method} ${r.path} without login`);
+        if (!open('CUSTOMER') && await send(cust) !== 403) bad.push(`${r.method} ${r.path} as customer`);
+        if ((!open('EMPLOYEE') || /@Perm/.test(r.tags)) && await send(Z) !== 403) bad.push(`${r.method} ${r.path} as employee without permission`);
+        if (!open('ADMIN') && roles && await send(A) !== 403) bad.push(`${r.method} ${r.path} as shop owner`);
+      }
+      expect(bad).toEqual([]);
+    }, 120000);
+
+    it("another shop's ids lead nowhere", async () => {
+      const a = (await sql.query(`SELECT id FROM "User" WHERE mobile='9111111111'`)).rows[0].id, tables = (await sql.query(`SELECT table_name t FROM information_schema.columns WHERE table_schema='public' AND column_name='adminId'`)).rows.map(r => r.t).filter(t => t !== 'AuditLog');
+      const print = async () => Object.fromEntries(await Promise.all(tables.map(async t => [t, (await sql.query(`SELECT md5(COALESCE(string_agg(x::text, '' ORDER BY x::text), '')) h FROM "${t}" x WHERE "adminId" = $1`, [a])).rows[0].h])));
+      const ids: string[] = []; for (const t of tables.filter(t => !['Counter', 'ShopConfig'].includes(t))) ids.push(...(await sql.query(`SELECT id FROM "${t}" WHERE "adminId" = $1 LIMIT 1`, [a])).rows.map(r => r.id));
+      const body = (id: string) => ({ name: 'HACK', mobile: '9866666666', amount: 1, qty: 1, quantity: 1, status: 'CANCELLED', type: 'DAMAGE_WRITEOFF', password: 'hacked1234', monthlySalary: 1, finalQty: 1, basePrice: 1, rate: 1, no: '123456789012', irn: 'b'.repeat(64), ackNo: '12345', ackDate: 'x', transMode: '1', vehicleNo: 'X', fromLocationId: id, toLocationId: ids[0], supplierId: id, invoiceNumber: 'H', code: 'HACK', discountValue: 1, validUntil: day(9), items: [{ itemId: id, productId: id, qty: 1, quantity: 1, rate: 1 }], rates: [{ productId: id, rate: 1 }], message: 'x' });
+      const before = await print(), got: string[] = [], tested = routes.filter(r => !r.pub && r.path.includes(':') && !/SUPERADMIN/.test(r.tags) && !/tally|barcode|sku|invoices\/search|auth\/session/.test(r.path)); expect(tested.length).toBeGreaterThan(50);
+      for (const r of tested) for (const id of ids) {
+        const x = await call(B, r.method, url(r.path, id), r.method === 'GET' ? undefined : body(id));
+        if (x.s < 300 && !(r.method === 'GET' && Array.isArray(x.d) && !x.d.length)) got.push(`${r.method} ${r.path}: ${x.s} ${JSON.stringify(x.d).slice(0, 120)}`);
+        if (x.s >= 500) got.push(`${r.method} ${r.path}: 500`);
+      }
+      expect([...new Set(got)]).toEqual([]); expect(await print()).toEqual(before);
+    }, 300000);
+
+    it('guesses sent together are all counted; a face login needs the right password, address and device', async () => {
+      await Promise.all(Array.from({ length: 12 }, () => call('', 'POST', '/auth/login', { mobile: '9333333332', password: 'guess' }))); await no(429, '', 'POST', '/auth/login', { mobile: '9333333332', password: 'owner1234' });
+      const at = { origin: 'http://localhost:5173' };
+      expect((await call(A, 'POST', '/auth/passkeys/register/options', { password: 'owner1234' }, { origin: 'http://evil.example' })).s).toBe(400); expect((await call(A, 'POST', '/auth/passkeys/register/options', { password: 'wrong' }, at)).s).toBe(400);
+      const o = await call('', 'POST', '/auth/passkeys/login/options', {}, at); expect(o.d.options).toMatchObject({ userVerification: 'required', rpId: 'localhost' });
+      const fake = { requestId: o.d.requestId, response: { id: 'x', rawId: 'x', type: 'public-key', response: { clientDataJSON: 'x' } } }; expect((await call('', 'POST', '/auth/passkeys/login/verify', fake, at)).s).toBe(401); expect((await call('', 'POST', '/auth/passkeys/login/verify', fake, at)).s).toBe(400);
+    });
   });
 
   it('books are consistent after everything above', async () => {

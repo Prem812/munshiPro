@@ -10,6 +10,7 @@ import { PlanService } from './core/plan.service.js';
 import { PrismaService } from './core/prisma.service.js';
 import { RazorpayService } from './core/razorpay.service.js';
 import { GstController, TallyController } from './office/gst.controller.js';
+import { BooksController } from './office/books.controller.js';
 import { OfficeController } from './office/office.controller.js';
 import { AiController } from './platform/ai.controller.js';
 import { JobsService } from './platform/jobs.service.js';
@@ -25,6 +26,7 @@ import { InvoicesController } from './sales/invoices.controller.js';
 import { LoyaltyService } from './sales/loyalty.service.js';
 import { PaymentsController } from './sales/payments.controller.js';
 import { AccountController, AuthController, AuthService } from './shop/auth.controller.js';
+import { PasskeyController } from './shop/passkey.controller.js';
 import { SettingsController } from './shop/settings.controller.js';
 import { LocationsController, ProductsController } from './stock/products.controller.js';
 import { PurchasesController } from './stock/purchases.controller.js';
@@ -44,8 +46,8 @@ class HttpThrottler extends ThrottlerGuard {
     ScheduleModule.forRoot(),
   ],
   controllers: [
-    HealthController, AuthController, AccountController, SettingsController, ProductsController, LocationsController, PurchasesController, StoresController, InvoicesController, DocsController,
-    CustomersController, PaymentsController, OfficeController, GstController, TallyController, PlatformController, TicketsController, AiController, PushController,
+    HealthController, AuthController, PasskeyController, AccountController, SettingsController, ProductsController, LocationsController, PurchasesController, StoresController, InvoicesController, DocsController,
+    CustomersController, PaymentsController, OfficeController, BooksController, GstController, TallyController, PlatformController, TicketsController, AiController, PushController,
   ],
   providers: [
     PrismaService, PlanService, NotifyService, RazorpayService, StockService, CouponService, LoyaltyService, BillingService, DueService, AuthService, SupportService, SupportGateway, PushService, JobsService, AuthGuard,

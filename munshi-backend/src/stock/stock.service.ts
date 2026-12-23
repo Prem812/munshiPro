@@ -36,8 +36,8 @@ export class StockService {
     let store = await tx.store.findFirst({ where: storeId ? { id: storeId, adminId: shopId } : { adminId: shopId, isMain: true } });
     if (!store && storeId) throw new NotFoundException('Store nahi mila');
     store ??= await tx.store.upsert({ where: { adminId_name: { adminId: shopId, name: 'Main' } }, create: { adminId: shopId, name: 'Main', isMain: true }, update: { isMain: true } });
-    const found = await tx.location.findFirst({ where: { adminId: shopId, storeId: store.id }, orderBy: { name: 'asc' } });
-    return found ?? tx.location.create({ data: { adminId: shopId, storeId: store.id, name: 'Main' } });
+    const found = await tx.location.findFirst({ where: { adminId: shopId, storeId: store.id, isActive: true }, orderBy: { name: 'asc' } });
+    return found ?? tx.location.upsert({ where: { adminId_storeId_name: { adminId: shopId, storeId: store.id, name: 'Main' } }, create: { adminId: shopId, storeId: store.id, name: 'Main' }, update: { isActive: true } });
   }
 
   async take(tx: Tx, product: Product, qtyIn: number, o: TakeOptions): Promise<Alloc[]> {
@@ -68,7 +68,11 @@ export class StockService {
       throw new BadRequestException(`${product.name}: sirf ${have} ${product.unit} bacha hai${old > 0 ? ` (${old} expire ho chuka hai)` : ''}`);
     }
     for (const a of out) await tx.stockBatch.update({ where: { id: a.batchId }, data: { quantity: { decrement: a.qty } } });
-    await this.record(tx, product, -qty, out[0].locationId, out[0].batchNo, undefined, o);
+    // One line per rack, so the history of each rack adds up to what lies there
+    for (const locationId of new Set(out.map(a => a.locationId))) {
+      const here = out.filter(a => a.locationId === locationId), q = r3(here.reduce((s, a) => s + a.qty, 0));
+      await this.record(tx, product, -q, locationId, [...new Set(here.map(a => a.batchNo).filter(Boolean))].join(', '), r2(here.reduce((s, a) => s + a.cost * a.qty, 0) / q), o);
+    }
     return out;
   }
 
@@ -77,9 +81,9 @@ export class StockService {
     if (!(qty > 0)) throw new BadRequestException(`${product.name}: quantity 0 se zyada honi chahiye`);
     let locationId = o.locationId;
     if (locationId) {
-      if (!await tx.location.findFirst({ where: { id: locationId, adminId: product.adminId } })) throw new NotFoundException('Location nahi mili');
+      if (!await tx.location.findFirst({ where: { id: locationId, adminId: product.adminId, isActive: true } })) throw new NotFoundException('Location nahi mili');
     } else {
-      const last = o.storeId ? null : await tx.stockBatch.findFirst({ where: { productId: product.id }, orderBy: { receivedAt: 'desc' } });
+      const last = o.storeId ? null : await tx.stockBatch.findFirst({ where: { productId: product.id, location: { isActive: true } }, orderBy: { receivedAt: 'desc' } });
       locationId = last?.locationId ?? (await this.defaultLocation(tx, product.adminId, o.storeId)).id;
     }
     const cost = r2(o.cost ?? n(product.purchasePrice));

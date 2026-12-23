@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get,
 import { Party } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { isValidGstin, stateOfGstin } from '../common/gst.js';
+import { isValidGstin, stateOfGstin, taxRate } from '../common/gst.js';
 import { n, r2, r3, sum } from '../common/num.js';
 import { newPassword } from '../common/secrets.js';
 import { addDays } from '../common/time.js';
@@ -130,7 +130,8 @@ export class CustomersController {
   }
   @Delete('rates/:partyId/:productId') @Roles('ADMIN')
   async dropRate(@MeParam() me: Me, @Param('partyId') partyId: string, @Param('productId') productId: string) {
-    await this.db.partyRate.deleteMany({ where: { adminId: me.shopId, partyId, productId } });
+    const { count } = await this.db.partyRate.deleteMany({ where: { adminId: me.shopId, partyId, productId } });
+    if (!count) throw new NotFoundException('Rate nahi mila');
     return { message: 'Rate hata diya' };
   }
 
@@ -229,13 +230,14 @@ export class CustomersController {
   async order(@MeParam() me: Me, @Body(new Zod(orderIn)) b: z.infer<typeof orderIn>) {
     const party = await this.myParty(me, b.adminId);
     const rates = new Map((await this.db.partyRate.findMany({ where: { partyId: party.id } })).map(r => [r.productId, n(r.rate)]));
+    const shop = await this.db.user.findUniqueOrThrow({ where: { id: b.adminId } });
     const products = new Map((await this.db.product.findMany({ where: { adminId: b.adminId, isActive: true, id: { in: b.items.map(i => i.productId) } } })).map(p => [p.id, p]));
     // Prices always come from the shop, not from the phone
     const items = b.items.map(i => {
       const p = products.get(i.productId);
       if (!p) throw new BadRequestException('Koi product ab dukaan me nahi hai. Cart dobara banayein.');
       if (n(p.stock) < i.qty) throw new BadRequestException(`${p.name}: sirf ${n(p.stock)} bacha hai`);
-      return { productId: p.id, name: p.name, qty: r3(i.qty), rate: rates.get(p.id) ?? n(p.basePrice), gstRate: n(p.gstRate), unit: p.unit };
+      return { productId: p.id, name: p.name, qty: r3(i.qty), rate: rates.get(p.id) ?? n(p.basePrice), gstRate: taxRate(shop, n(p.gstRate)), unit: p.unit };
     });
     const full = r2(sum(items, i => i.rate * i.qty * (1 + i.gstRate / 100)));
     const { row, discount } = await this.db.atomic(async tx => {

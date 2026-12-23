@@ -19,6 +19,7 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(compression());
 app.useBodyParser('json', { limit: '5mb' });
 const origins = (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
+if (!origins.length && process.env.NODE_ENV === 'production') { console.error('CORS_ORIGIN .env me nahi hai. Live server par frontend ka address likhna zaroori hai.'); process.exit(1); }
 app.enableCors({ origin: origins.length ? origins : true, exposedHeaders: ['X-Total-Count', 'X-Invoice-Count', 'Content-Disposition'] });
 app.enableShutdownHooks();
 const port = Number(process.env.PORT || 3000);

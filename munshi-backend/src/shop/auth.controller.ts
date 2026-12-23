@@ -5,7 +5,7 @@ import type { User } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import type { Request } from 'express';
 import { z } from 'zod';
-import { isValidGstin, stateOfGstin } from '../common/gst.js';
+import { gstMode, isValidGstin, stateOfGstin } from '../common/gst.js';
 import { hmac, newOtp, safeEqual } from '../common/secrets.js';
 import { addDays } from '../common/time.js';
 import { AnyIp, BeforeSetup, clientIp, Me, MeParam, Public, Roles, Zod } from '../core/http.js';
@@ -43,12 +43,12 @@ export class AuthService {
     if (user?.lockedUntil && user.lockedUntil > new Date()) throw new HttpException(`Bahut baar galat password. ${LOCK_MIN} minute baad try karein.`, 429);
     if (!user || !right) {
       if (user) {
-        const failed = user.failedLogins + 1;
-        await this.db.user.update({ where: { id: user.id }, data: failed >= MAX_TRIES ? { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MIN * 60000) } : { failedLogins: failed } });
+        const { failedLogins } = await this.db.user.update({ where: { id: user.id }, data: { failedLogins: { increment: 1 } } });   // counted in the database, so guesses sent together all count
+        if (failedLogins >= MAX_TRIES) await this.db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MIN * 60000) } });
       }
       throw new UnauthorizedException('Mobile ya password galat hai');
     }
-    if (!user.isActive || (user.role === 'EMPLOYEE' && (!user.employee?.isActive || !user.admin?.isActive))) throw new UnauthorizedException('Account band hai. Owner se baat karein.');
+    if (!this.active(user)) throw new UnauthorizedException('Account band hai. Owner se baat karein.');
     await this.db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
     return user;
   }
@@ -62,6 +62,8 @@ export class AuthService {
     return { access_token: await this.jwt.signAsync({ sid: s.id }, { expiresIn: `${SESSION_DAYS}d` }), user: await this.profile(user.id) };
   }
 
+  active(user: { isActive: boolean; role: string; employee?: { isActive: boolean } | null; admin?: { isActive: boolean } | null }) { return user.isActive && (user.role !== 'EMPLOYEE' || (!!user.employee?.isActive && !!user.admin?.isActive)); }
+
   /** The logged-in user as the screens keep it. Nothing secret in here. */
   async profile(id: string) {
     const u = await this.db.user.findUniqueOrThrow({ where: { id }, include: { employee: true, admin: true } });
@@ -74,7 +76,7 @@ export class AuthService {
     }
     if (!shop) return { ...base, saRole: u.saRole };
     return {
-      ...base, firmName: shop.firmName, firmPrefix: shop.firmPrefix, gstin: shop.gstin, address: shop.address, planType: shop.planType, isSubscriptionActive: shop.isSubscriptionActive, subscriptionExpiresAt: shop.subscriptionExpiresAt,
+      ...base, firmName: shop.firmName, firmPrefix: shop.firmPrefix, gstin: shop.gstin, gstMode: gstMode(shop), address: shop.address, planType: shop.planType, isSubscriptionActive: shop.isSubscriptionActive, subscriptionExpiresAt: shop.subscriptionExpiresAt,
       planFeatures: await this.plans.features(shop), billsGeneratedThisMonth: await this.plans.billsThisMonth(shop.id),
       ...(u.role === 'EMPLOYEE' && { adminId: shop.id, permissions: u.employee?.permissions ?? {} }),
     };
@@ -128,8 +130,8 @@ export class AuthController {
     if (u.pinLockedUntil && u.pinLockedUntil > new Date()) throw new HttpException('Bahut baar galat PIN. 5 minute baad try karein.', 429);
     if (!u.pinHash) return { success: true };
     if (!await bcrypt.compare(b.pin, u.pinHash)) {
-      const failed = u.pinFailed + 1;
-      await this.db.user.update({ where: { id: u.id }, data: failed >= MAX_TRIES ? { pinFailed: 0, pinLockedUntil: new Date(Date.now() + 5 * 60000) } : { pinFailed: failed } });
+      const { pinFailed: failed } = await this.db.user.update({ where: { id: u.id }, data: { pinFailed: { increment: 1 } } });
+      if (failed >= MAX_TRIES) await this.db.user.update({ where: { id: u.id }, data: { pinFailed: 0, pinLockedUntil: new Date(Date.now() + 5 * 60000) } });
       throw new BadRequestException(failed >= MAX_TRIES ? 'PIN 5 minute ke liye lock ho gaya' : `Galat PIN. ${MAX_TRIES - failed} mauke baaki.`);
     }
     await this.db.user.update({ where: { id: u.id }, data: { pinFailed: 0 } });
@@ -165,7 +167,8 @@ export class AccountController {
     if (!await bcrypt.compare(b.oldPassword, me.user.passwordHash)) throw new BadRequestException('Purana password galat hai');
     await this.db.user.update({ where: { id: me.id }, data: { passwordHash: await this.auth.hash(b.newPassword) } });
     await this.db.session.updateMany({ where: { userId: me.id, id: { not: me.sessionId }, revokedAt: null }, data: { revokedAt: new Date() } });
-    return { message: 'Password badal gaya. Baaki sab login band kar diye.' };
+    await this.db.passkey.deleteMany({ where: { userId: me.id } });
+    return { message: 'Password badal gaya. Baaki sab login band, face/fingerprint dobara jodein.' };
   }
   @Patch('users/profile/update') @Roles('SUPERADMIN', 'CUSTOMER')
   async me(@MeParam() me: Me, @Body(new Zod(z.object({ name: text(100), email: text(), state: text(60), firmName: text(), gstin: text(15) }))) b: any) {

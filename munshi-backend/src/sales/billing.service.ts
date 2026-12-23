@@ -1,10 +1,10 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Invoice, Party, Prisma, User } from '@prisma/client';
 import { z } from 'zod';
-import { isValidGstin, sameState, stateOfGstin } from '../common/gst.js';
+import { docTypeOf, gstMode, isValidGstin, sameState, stateOfGstin, taxRate } from '../common/gst.js';
 import { n, r2, r3, sum } from '../common/num.js';
 import { priceBill, returnShare } from '../common/pricing.js';
-import { addDays } from '../common/time.js';
+import { addDays, fyStart, istDate, istStart } from '../common/time.js';
 import { can, Me } from '../core/http.js';
 import { PlanService } from '../core/plan.service.js';
 import { PrismaService, Tx } from '../core/prisma.service.js';
@@ -55,6 +55,8 @@ export const invoiceView = (i: InvoiceRow, shop: User, me?: Me) => ({
     ...(me && can(me, 'canManagePurchases') && { costAmt }),
   })),
 });
+/** Income-tax Act 2025 s.186 (earlier 269ST): 2 lakh or more in cash from one person in a day, or for one bill, is penalised with the whole amount */
+const CASH_LIMIT = 200000;
 const statusOf = (due: number, settled: number) => (due <= 0.004 ? 'PAID' : settled > 0.004 ? 'PARTIAL' : 'UNPAID');
 
 @Injectable()
@@ -77,6 +79,13 @@ export class BillingService {
     const row = await this.db.invoice.findFirst({ where: { id, adminId: shop.id }, include: invoiceInclude });
     if (!row) throw new NotFoundException('Bill nahi mila');
     return invoiceView(row, shop, me);
+  }
+
+  private async cashAllowed(tx: Tx, shopId: string, partyId: string, invoiceId: string | null, cash: number) {
+    if (cash <= 0) return null;
+    const got = async (where: Prisma.InvoicePaymentWhereInput) => cash + n((await tx.invoicePayment.aggregate({ where: { adminId: shopId, mode: 'CASH', amount: { gt: 0 }, ...where }, _sum: { amount: true } }))._sum.amount);
+    const most = Math.max(await got({ invoice: { partyId }, createdAt: { gte: istStart(istDate()) } }), invoiceId ? await got({ invoiceId }) : 0);
+    return most >= CASH_LIMIT ? `Ek customer se ek din ya ek bill me ₹2 lakh ya zyada cash lena mana hai (₹${r2(most)} ho raha hai). UPI, card ya bank se lein.` : null;
   }
 
   /** Makes a bill. Sending the same clientId again returns the first bill instead of making a second. */
@@ -134,10 +143,11 @@ export class BillingService {
         if (!late) throw new ForbiddenException(`${p.name} ka rate ₹${fair} hai. Rate badalne ki permission nahi hai.`);
         notes.push(`${p.name}: bill rate ₹${rate}, abhi ka rate ₹${fair}`);
       }
-      return { ...i, product: p, quantity: r3(i.quantity), rate, gstRate: n(p.gstRate) };
+      return { ...i, product: p, quantity: r3(i.quantity), rate, gstRate: taxRate(shop, n(p.gstRate)) };
     });
 
-    const interState = !sameState(shop.state, state);
+    const interState = !sameState(shop.state, state), mode = gstMode(shop);
+    if (mode === 'COMPOSITION' && interState) throw new BadRequestException('Composition scheme me doosre state ko maal nahi bech sakte. Customer ne dukaan par maal liya hai to state apna chunein.');
     const config = await tx.shopConfig.findUnique({ where: { adminId: shop.id } });
     const before = priceBill(lines, { interState });
     let discount = b.discount;
@@ -151,6 +161,12 @@ export class BillingService {
     }
     if (discount > before.grandTotal + 0.01) throw new BadRequestException('Discount bill se zyada nahi ho sakta');
     const bill = priceBill(lines, { interState, discount, roundOff: config?.roundOff ?? true });
+
+    // Rule 46(e): such a bill must say where the buyer lives
+    if (mode !== 'NONE' && !gstin && bill.totalTaxable >= 50000 && !(b.customerAddress ?? party.address)) {
+      if (!late) throw new BadRequestException('₹50,000 ya zyada ke bill me customer ka pata zaroori hai (GST rule 46)');
+      notes.push('Customer ka pata baaki hai (₹50,000+ ka bill)');
+    }
 
     // Money received
     const advance = booking ? Math.min(n(booking.advanceAmount), bill.grandTotal) : 0;
@@ -177,6 +193,8 @@ export class BillingService {
       paid = bill.grandTotal;
     }
     const due = r2(bill.grandTotal - paid);
+    const tooMuchCash = await this.cashAllowed(tx, shop.id, party.id, null, sum(pays.filter(p => p.mode === 'CASH'), p => p.amount));
+    if (tooMuchCash) { if (!late) throw new BadRequestException(tooMuchCash); notes.push(tooMuchCash); }
 
     // Goods. A challan's goods left earlier: bring them back first, then sell them from the same batches.
     const prefer: string[] = [];
@@ -193,7 +211,7 @@ export class BillingService {
 
     const inv: Invoice = await tx.invoice.create({
       data: {
-        adminId: shop.id, invoiceNumber, clientId: b.clientId, date, partyId: party.id, storeId: b.storeId, createdById: me.id,
+        adminId: shop.id, invoiceNumber, clientId: b.clientId, date, partyId: party.id, storeId: b.storeId, createdById: me.id, docType: docTypeOf(mode, lines.map(l => l.gstRate), !!gstin),
         partyName: b.customerName, partyFirmName: b.customerFirmName ?? (gstin ? party.firmName : null), partyGstin: gstin, partyState: state, partyAddress: b.customerAddress ?? party.address,
         isInterState: interState, couponCode: b.couponCode?.toUpperCase(), grossTaxable: bill.grossTaxable, discount: bill.discount, totalTaxable: bill.totalTaxable, totalCgst: bill.totalCgst,
         totalSgst: bill.totalSgst, totalIgst: bill.totalIgst, roundOff: bill.roundOff, grandTotal: bill.grandTotal, paidAmount: paid, dueAmount: due, paymentStatus: statusOf(due, paid),
@@ -254,6 +272,8 @@ export class BillingService {
       const amt = r2(p.amount), due = n(inv.dueAmount);
       if (!(amt > 0)) throw new BadRequestException('Sahi amount daalein');
       if (amt > due + 0.004) throw new BadRequestException(due > 0 ? `Sirf ₹${due} baaki hai` : 'Is bill par kuch baaki nahi hai');
+      const tooMuchCash = p.mode === 'CASH' && await this.cashAllowed(tx, me.shopId, inv.partyId, id, amt);
+      if (tooMuchCash) throw new BadRequestException(tooMuchCash);
       const left = r2(due - amt);
       await tx.invoicePayment.create({ data: { adminId: me.shopId, invoiceId: id, amount: amt, mode: p.mode, referenceNo: p.referenceNo, gatewayId: p.gatewayId, createdById: me.id } });
       await tx.invoice.update({ where: { id }, data: { paidAmount: { increment: amt }, dueAmount: left, paymentStatus: statusOf(left, 1) } });
@@ -271,6 +291,7 @@ export class BillingService {
     const cn = await this.db.atomic(async tx => {
       const number = await nextNumber(tx, me.shop, 'CN');
       const inv = await this.lockInvoice(tx, me.shopId, id);
+      const gstAdjust = istDate() <= `${fyStart(inv.date) + 1}-11-30`;   // s.34(2)
       const wanted = new Map<string, { itemId: string; qty: number; serials?: string[] }>();
       for (const w of b.items) { if (wanted.has(w.itemId)) throw new BadRequestException('Ek item do baar hai'); wanted.set(w.itemId, w); }
       const rows = inv.items.filter(i => wanted.has(i.id));
@@ -309,11 +330,11 @@ export class BillingService {
       return tx.creditNote.create({
         data: {
           adminId: me.shopId, number, clientId: b.clientId, invoiceId: id, reason: b.reason, items, taxable: r2(sum(items, i => i.taxableAmt)), cgst: r2(sum(items, i => i.cgstAmt)), sgst: r2(sum(items, i => i.sgstAmt)),
-          igst: r2(sum(items, i => i.igstAmt)), roundOff: r2(total - lines), total, dueReduced, refunded, refundMode: refunded > 0 ? b.refundMode : null, createdById: me.id,
+          igst: r2(sum(items, i => i.igstAmt)), roundOff: r2(total - lines), total, dueReduced, refunded, gstAdjust, refundMode: refunded > 0 ? b.refundMode : null, createdById: me.id,
         },
       });
     });
-    const parts = [n(cn.dueReduced) > 0 && `udhaar ₹${n(cn.dueReduced)} kam hua`, n(cn.refunded) > 0 && `₹${n(cn.refunded)} customer ko lautayein`].filter(Boolean);
+    const parts = [n(cn.dueReduced) > 0 && `udhaar ₹${n(cn.dueReduced)} kam hua`, n(cn.refunded) > 0 && `₹${n(cn.refunded)} customer ko lautayein`, !cn.gstAdjust && 'bill purana hai, isliye GST return me tax kam nahi hoga'].filter(Boolean);
     return { message: `Credit note ${cn.number} bana: ${parts.join(', ') || 'koi paisa nahi'}`, refundAmount: n(cn.refunded), creditNote: cn };
   }
 

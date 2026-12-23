@@ -25,6 +25,9 @@ export const financialYear = (d = new Date()) => {
   const s = p.m >= 4 ? p.y : p.y - 1;
   return `${pad(s % 100)}${pad((s + 1) % 100)}`;
 };
+/** First year of the financial year: 2026 for Apr 2026 to Mar 2027 */
+export const fyStart = (d = new Date()) => { const p = parts(d); return p.m >= 4 ? p.y : p.y - 1; };
+export const fyRange = (y: number): [Date, Date] => [istMonth(`${y}-04`)[0], istMonth(`${y + 1}-04`)[0]];
 /** Date-only column value */
 export const dateOnly = (ymd: string) => new Date(`${ymd.slice(0, 10)}T00:00:00Z`);
 export const addDays = (d: Date, days: number) => new Date(d.getTime() + days * DAY);

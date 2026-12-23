@@ -183,7 +183,7 @@ export class PlatformController {
 
   // ── AI settings, platform staff ──
   private async saConfig() { return ((await this.db.platformSetting.findUnique({ where: { key: 'ai' } }))?.value ?? {}) as Record<string, string>; }
-  @Get('sa-config') @Roles('SUPERADMIN') getConfig() { return this.saConfig(); }
+  @Get('sa-config') @Roles('SUPERADMIN') getConfig(@MeParam() me: Me) { allow(me); return this.saConfig(); }
   @Put('sa-config') @Roles('SUPERADMIN')
   async setConfig(@MeParam() me: Me, @Body(new Zod(z.record(z.string().regex(/^[A-Z_]{3,40}$/), z.coerce.string().max(20000)))) b: Record<string, string>) { allow(me); const value = { ...await this.saConfig(), ...b }; await this.db.platformSetting.upsert({ where: { key: 'ai' }, create: { key: 'ai', value }, update: { value } }); return value; }
 
@@ -201,6 +201,7 @@ export class PlatformController {
     allow(me);
     const { count } = await this.db.user.updateMany({ where: { id, role: 'SUPERADMIN', saRole: { not: null } }, data: { name: b.name, email: b.email, notes: b.designation, saRole: b.saRole, ...(b.password && { passwordHash: await this.auth.hash(b.password) }) } });
     if (!count) throw new NotFoundException('Employee nahi mila');
+    if (b.password) await this.db.$transaction([this.db.session.deleteMany({ where: { userId: id } }), this.db.passkey.deleteMany({ where: { userId: id } })]);
     return { message: 'Update ho gaya' };
   }
   @Delete('sa-employees/:id') @Roles('SUPERADMIN')
@@ -208,7 +209,7 @@ export class PlatformController {
     allow(me);
     const u = await this.db.user.findFirst({ where: { id, role: 'SUPERADMIN', saRole: { not: null } } });
     if (!u) throw new NotFoundException('Employee nahi mila');
-    await this.db.user.update({ where: { id }, data: { isActive: false, mobile: `${u.mobile}#${id.slice(0, 8)}`, sessions: { deleteMany: {} } } }); return { message: 'Hata diya' };
+    await this.db.user.update({ where: { id }, data: { isActive: false, mobile: `${u.mobile}#${id.slice(0, 8)}`, sessions: { deleteMany: {} }, passkeys: { deleteMany: {} } } }); return { message: 'Hata diya' };
   }
 
   // ── CRM ──

@@ -34,6 +34,8 @@ model User {
   firmName              String?
   firmPrefix            String?
   gstin                 String?
+  /// REGULAR | COMPOSITION. Without a GSTIN the shop is unregistered, whatever this says.
+  gstScheme             String    @default("REGULAR")
   state                 String?
   address               String?
   planType              String    @default("FREE")
@@ -55,6 +57,7 @@ model User {
   updatedAt             DateTime  @updatedAt
 
   sessions              Session[]
+  passkeys              Passkey[]
   config                ShopConfig?
   employee              Employee?
   parties               Party[]   @relation("PartyLogin")
@@ -169,6 +172,7 @@ model Location {
   store       Store        @relation(fields: [storeId], references: [id])
   name        String
   description String?
+  isActive    Boolean      @default(true)
   batches     StockBatch[]
 
   @@unique([adminId, storeId, name])
@@ -232,6 +236,31 @@ model StockBatch {
   @@index([productId, expiryDate])
   @@index([adminId])
   @@index([locationId])
+}
+
+/// Face, fingerprint or screen lock of a person's own device (WebAuthn). Only the public key is stored, never a face or finger.
+model Passkey {
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialId String    @unique
+  publicKey    Bytes
+  counter      BigInt    @default(0)
+  transports   String[]  @default([])
+  name         String
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+
+  @@index([userId])
+}
+
+/// One question to one device, usable once, for five minutes
+model AuthChallenge {
+  id        String   @id @default(uuid())
+  challenge String
+  purpose   String
+  userId    String?
+  expiresAt DateTime
 }
 
 model StockMovement {
@@ -405,6 +434,8 @@ model Invoice {
   partyId        String
   party          Party     @relation(fields: [partyId], references: [id])
   storeId        String?
+  /// What the law calls this paper: TAX_INVOICE | BILL_OF_SUPPLY | INVOICE_CUM_BILL | COMPOSITION | NON_GST. Fixed when the bill is made.
+  docType        String    @default("TAX_INVOICE")
   // The buyer as printed on this bill. Later edits to the customer must not change it.
   partyName      String
   partyFirmName  String?
@@ -513,6 +544,8 @@ model CreditNote {
   dueReduced Decimal  @default(0) @db.Decimal(14, 2)
   refunded   Decimal  @default(0) @db.Decimal(14, 2)
   refundMode String?
+  /// false = made after 30 November of the next year: money goes back, but GST already paid is not reduced (s.34)
+  gstAdjust  Boolean  @default(true)
   createdById String?
 
   @@unique([adminId, number])
@@ -711,6 +744,8 @@ model SalarySlip {
   daysPresent     Int
   halfDays        Int
   daysAbsent      Int
+  /// Days before the joining date
+  daysNotJoined   Int       @default(0)
   overtimeHrs     Decimal   @default(0) @db.Decimal(8, 2)
   basicPay        Decimal   @db.Decimal(14, 2)
   overtimePay     Decimal   @default(0) @db.Decimal(14, 2)
