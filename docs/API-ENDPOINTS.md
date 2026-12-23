@@ -307,7 +307,7 @@ Socket.IO (server root): emits `joinDM`, `joinTicket`, `ticketMessage`, `ticketS
 | PUT | `/settings/config` | useApi, Settings |
 | PUT | `/settings/password` | CustomerSettings, Settings |
 | PUT | `/settings/profile` | Settings |
-| GET | `/settings` | useApi, Settings |
+| GET | `/settings` | useApi, Settings, Billing |
 
 ## tally
 

@@ -9,6 +9,9 @@ import {
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
+import { useLocation } from 'react-router-dom';
+import { GST_RATES, gstRateOptions, isOldGstRate, priceWithoutGst } from '../utils/gst';
+import { daysToExpiry, META_KEYS, readStockMeta } from '../utils/stockMeta';
 import * as XLSX from 'xlsx';
 
 // ── Tiny EAN barcode SVG renderer ────────────────────────────────────────────
@@ -43,6 +46,12 @@ function StockBadge({ product, size = 'sm' }) {
   return <span className={`${cls} bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 font-black rounded-full border border-green-200 dark:border-green-800/50 transition-colors`}>IN STOCK</span>;
 }
 
+function ExpiryBadge({ product }) {
+  const d = product.stock > 0 ? daysToExpiry(product) : null;
+  if (d === null || d > 30) return null;
+  return <span className={`ml-1 px-2 py-0.5 text-[10px] font-black rounded-full whitespace-nowrap ${d < 0 ? 'bg-red-600 text-white' : 'bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-300'}`}>{d < 0 ? 'EXPIRED' : d === 0 ? 'EXPIRES TODAY' : `EXP ${d}d`}</span>;
+}
+
 const Inventory = () => {
   const [products,           setProducts]           = useState([]);
   const [isLoading,          setIsLoading]          = useState(true);
@@ -72,6 +81,10 @@ const Inventory = () => {
   const [formData,         setFormData]         = useState(initialFormState);
   const [locations,        setLocations]        = useState([{ isExisting:false, locationId:'', name:'', description:'', quantity:'' }]);
   const [additionalDetails,setAdditionalDetails]= useState([{ key:'', value:'' }]);
+  const [meta, setMeta] = useState({});          // expiry, batch, MRP, lead days (saved inside additionalInfo)
+  const [finalPrice, setFinalPrice] = useState(null); // price incl. GST while it is being typed
+  const routeState = useLocation().state;
+  const openedFromLink = useRef(false);
 
   const fetchProducts = async () => {
     setIsLoading(true);
@@ -139,18 +152,26 @@ const Inventory = () => {
       ? product.locations.map(pl => ({ isExisting:true, locationId:pl.location.id, name:pl.location.name, description:pl.location.description||'', quantity:pl.quantity }))
       : [{ isExisting:false, locationId:'', name:'', description:'', quantity:'' }]
     );
-    setAdditionalDetails(product.additionalInfo && Object.keys(product.additionalInfo).length
-      ? Object.entries(product.additionalInfo).map(([k,v]) => ({ key:k, value:v }))
-      : [{ key:'', value:'' }]
-    );
+    const extra = Object.entries(product.additionalInfo || {}).filter(([k]) => !Object.values(META_KEYS).includes(k));
+    setAdditionalDetails(extra.length ? extra.map(([k,v]) => ({ key:k, value:String(v ?? '') })) : [{ key:'', value:'' }]);
+    const m = readStockMeta(product);
+    setMeta({ ...m, mrp: m.mrp ?? '', leadDays: m.leadDays ?? '' });
+    setFinalPrice(null);
     setIsModalOpen(true);
   };
+
+  // "Edit" on the Smart Inventory page opens that product here
+  useEffect(() => {
+    const p = !openedFromLink.current && routeState?.editId && products.find(x => x.id === routeState.editId);
+    if (p) { openedFromLink.current = true; handleEditClick(p); }
+  }, [products, routeState]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
       const infoJson = {};
-      additionalDetails.forEach(d => { if (d.key.trim() && d.value.trim()) infoJson[d.key] = d.value; });
+      additionalDetails.forEach(d => { if (d.key.trim() && String(d.value).trim()) infoJson[d.key.trim()] = d.value; });
+      Object.entries(META_KEYS).forEach(([field, key]) => { const v = String(meta[field] ?? '').trim(); if (v) infoJson[key] = v; });
       const validLocs = locations.filter(l => (l.isExisting ? l.locationId : l.name.trim()) && l.quantity !== '');
       const payload = {
         ...formData,
@@ -160,7 +181,8 @@ const Inventory = () => {
         stock: validLocs.reduce((s, l) => s + Number(l.quantity), 0),
         minQuantity: Number(formData.minQuantity),
         maxQuantity: Number(formData.maxQuantity),
-        additionalInfo: Object.keys(infoJson).length ? infoJson : undefined,
+        // On edit an empty object is sent too, otherwise a removed expiry date would stay
+        additionalInfo: editingId || Object.keys(infoJson).length ? infoJson : undefined,
         locations: validLocs.map(l => ({ isExisting:l.isExisting, locationId:l.locationId, name:l.name, description:l.description, quantity:Number(l.quantity) }))
       };
       if (editingId) { await api.put(`/products/${editingId}`, payload); toast.success('Updated!'); }
@@ -174,7 +196,7 @@ const Inventory = () => {
       'Product Name': p.name, 'Brand': p.brand||'', 'SKU': p.sku||'',
       'HSN Code': p.hsnCode||'', 'Unit': p.unit, 'Purchase Price': p.purchasePrice,
       'Base Price': p.basePrice, 'GST %': p.gstRate, 'Total Stock': p.stock,
-      'Min Stock': p.minQuantity,
+      'Min Stock': p.minQuantity, 'Expiry Date': readStockMeta(p).expiry, 'Batch No': readStockMeta(p).batch, 'MRP': readStockMeta(p).mrp ?? '',
     }));
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
@@ -264,7 +286,7 @@ const Inventory = () => {
           <button onClick={handleExport} className="bg-slate-700 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
             <Download size={15}/> Export
           </button>
-          <button onClick={() => { setEditingId(null); setFormData(initialFormState); setLocations([{isExisting:false,locationId:'',name:'',description:'',quantity:''}]); setAdditionalDetails([{key:'',value:''}]); setIsModalOpen(true); }} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
+          <button onClick={() => { setEditingId(null); setMeta({}); setFinalPrice(null); setFormData(initialFormState); setLocations([{isExisting:false,locationId:'',name:'',description:'',quantity:''}]); setAdditionalDetails([{key:'',value:''}]); setIsModalOpen(true); }} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
             <Plus size={16}/> Add Product
           </button>
         </div>
@@ -317,7 +339,7 @@ const Inventory = () => {
             <div className="flex items-center gap-1.5">
               <Tag size={12} className="text-slate-400 dark:text-slate-500"/>
               <span className="text-xs text-slate-500 dark:text-slate-400 font-medium transition-colors">GST:</span>
-              {['ALL','0','5','12','18','28'].map(g => (
+              {['ALL', ...new Set([...GST_RATES, ...products.map(p => String(p.gstRate ?? 0))].sort((a, b) => a - b))].map(g => (
                 <button key={g} onClick={() => setGstFilter(g)} className={`px-2.5 py-1 text-[10px] font-bold rounded-full border transition-colors ${gstFilter===g ? 'bg-blue-600 text-white border-blue-600 dark:border-blue-500' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
                   {g === 'ALL' ? 'All' : `${g}%`}
                 </button>
@@ -383,7 +405,7 @@ const Inventory = () => {
                         <p className="text-lg font-black text-slate-900 dark:text-slate-100 transition-colors">₹{product.basePrice}</p>
                         <p className="text-[9px] text-slate-400 dark:text-slate-500 transition-colors">+{product.gstRate}% GST → ₹{(product.basePrice * (1 + product.gstRate/100)).toFixed(0)}</p>
                       </div>
-                      <StockBadge product={product}/>
+                      <StockBadge product={product}/><ExpiryBadge product={product}/>
                     </div>
                     <div className="mb-2">
                       <div className="flex justify-between items-center mb-1">
@@ -461,7 +483,7 @@ const Inventory = () => {
                       <p className="text-[10px] text-slate-400 dark:text-slate-500 transition-colors">+{product.gstRate}% GST</p>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      <StockBadge product={product}/>
+                      <StockBadge product={product}/><ExpiryBadge product={product}/>
                       <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-1 transition-colors">{product.stock} {product.unit}</p>
                     </td>
                     <td className="px-4 py-3">
@@ -725,16 +747,24 @@ const Inventory = () => {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">Base Price *</label>
-                    <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} required value={formData.basePrice} onChange={e => setFormData({...formData, basePrice:e.target.value})} className={ic}/>
+                    <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} required value={formData.basePrice} onChange={e => { setFinalPrice(null); setFormData({...formData, basePrice:e.target.value}); }} className={ic}/>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">GST Rate *</label>
-                    <select value={formData.gstRate} onChange={e => setFormData({...formData, gstRate:e.target.value})} className={ic}>
-                      {['0','5','12','18','28'].map(r => <option key={r} value={r}>{r}%</option>)}
-                    </select></div>
-                  <div className="md:col-span-3 pt-7">
-                    <p className="text-sm text-slate-600 dark:text-slate-400 transition-colors">Bill Price (incl. GST): <span className="text-xl font-black text-emerald-600 dark:text-emerald-400 transition-colors">₹{calcFinal()}</span></p>
+                    <select value={formData.gstRate} onChange={e => setFormData({...formData, gstRate:e.target.value, ...(finalPrice ? { basePrice: priceWithoutGst(finalPrice, e.target.value) } : {})})} className={ic}>
+                      {gstRateOptions(formData.gstRate).map(r => <option key={r} value={r}>{r}%{isOldGstRate(r) ? ' (purana)' : ''}</option>)}
+                    </select>
+                    {isOldGstRate(formData.gstRate) && <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">Ye slab Sept 2025 me badal chuka hai. CA se naya rate pakka karein.</p>}</div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Customer price (GST ke saath)</label>
+                    <input type="number" min="0" step="any" onWheel={disableWheel} onKeyDown={blockNeg} aria-label="Customer price"
+                      value={finalPrice ?? (formData.basePrice ? calcFinal() : '')}
+                      onChange={e => { setFinalPrice(e.target.value); setFormData({...formData, basePrice: e.target.value ? priceWithoutGst(e.target.value, formData.gstRate) : ''}); }} className={ic}/>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Ye likhne par bina GST wala price apne aap banega.</p>
                   </div>
+                  {Number(formData.basePrice) > 0 && Number(formData.basePrice) < Number(formData.purchasePrice) && (
+                    <p className="md:col-span-2 self-center text-sm font-bold text-red-600 dark:text-red-400">Sale price kharid daam se kam hai, har piece par nuksan hoga.</p>
+                  )}
                 </div>
               </div>
               <div className="bg-amber-50 dark:bg-amber-900/10 p-4 rounded-xl border border-amber-200 dark:border-amber-800/50 transition-colors">
@@ -798,7 +828,7 @@ const Inventory = () => {
                     <div>
                       <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 transition-colors">Unit</label>
                       <select value={formData.unit} onChange={e => setFormData({...formData, unit:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm outline-none transition-colors">
-                        {['PCS','KG','LTR','BOX','MTR','ROLL','SET'].map(u => <option key={u}>{u}</option>)}
+                        {[...new Set(['PCS','NOS','KG','G','LTR','ML','BOX','PACK','DOZEN','PAIR','MTR','FT','ROLL','SET', formData.unit])].filter(Boolean).map(u => <option key={u}>{u}</option>)}
                       </select>
                     </div>
                   </div>
@@ -807,6 +837,17 @@ const Inventory = () => {
                     <span className="text-2xl font-black text-amber-700 dark:text-amber-400 transition-colors">{locations.reduce((s,l)=>s+Number(l.quantity||0),0)}</span>
                   </div>
                 </div>
+              </div>
+              <div className="bg-indigo-50 dark:bg-indigo-900/10 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800/50">
+                <h3 className="text-md font-bold text-indigo-900 dark:text-indigo-300 mb-3">Expiry aur order ki jaankari (optional)</h3>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  {[['expiry','Expiry date','date',''],['batch','Batch no.','text','B-102'],['mrp','MRP (₹)','number','120'],['leadDays','Maal aane me din','number','5']].map(([k,label,type,ph]) => (
+                    <label key={k} className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}
+                      <input type={type} min={type === 'number' ? '0' : undefined} step={k === 'mrp' ? 'any' : undefined} placeholder={ph} value={meta[k] ?? ''} onChange={e => setMeta({...meta, [k]: e.target.value})} className="mt-1 w-full p-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm outline-none dark:[color-scheme:dark]"/>
+                    </label>
+                  ))}
+                </div>
+                {Number(meta.mrp) > 0 && Number(calcFinal()) > Number(meta.mrp) && <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-2">Customer price MRP se zyada hai.</p>}
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors">
                 <div className="flex justify-between items-center mb-4">

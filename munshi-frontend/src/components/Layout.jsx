@@ -17,6 +17,7 @@ const PAGE_TITLES = {
   '/purchases':      'Purchases',
   '/expenses':       'Expenses',
   '/order-list':     'Auto Order List',
+  '/smart-inventory': 'Smart Inventory',
   '/reports':        'Reports',
   '/gst-return':     'GST Returns',
   '/e-invoice':      'E-Invoice & EWB',

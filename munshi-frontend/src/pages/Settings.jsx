@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
-import { clearSession } from '../utils/session';
+import { clearSession, getShopAddress, setShopAddress } from '../utils/session';
+import { checkGstin } from '../utils/gst';
 
 const INDIA_STATES = [
   "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat","Haryana",
@@ -387,6 +388,7 @@ const Settings = () => {
                       className={`w-full p-2.5 border rounded-lg outline-none text-sm font-medium focus:border-blue-500 dark:focus:border-blue-400 transition-colors
                         ${f.disabled ? 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 cursor-not-allowed' : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500'}`}
                     />
+                    {f.key === 'gstin' && profile.gstin && !checkGstin(profile.gstin).valid && <p className="text-xs font-medium text-red-600 dark:text-red-400 mt-1">{checkGstin(profile.gstin).error}</p>}
                   </div>
                 ))}
                 <div>
@@ -421,7 +423,15 @@ const Settings = () => {
                   className="w-full max-w-xs p-2.5 bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 text-slate-800 dark:text-slate-100 rounded-lg outline-none focus:border-blue-600 dark:focus:border-blue-400 font-bold uppercase tracking-widest text-center transition-colors" />
               </div>
               <div>
-                <label className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-3 block transition-colors">Default Print Theme</label>
+                <label htmlFor="shop-address" className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5 block">Dukaan ka address (bill par chhapega)</label>
+                <textarea id="shop-address" rows={2} maxLength={200} defaultValue={getShopAddress()} placeholder="12, MG Road, Bhopal 462001"
+                  onBlur={e => { if (e.target.value.trim() !== getShopAddress()) { if (setShopAddress(e.target.value)) toast.success('Address save ho gaya'); else toast.error('Address save nahi hua'); } }}
+                  className="w-full p-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg outline-none focus:border-blue-500 text-sm"/>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Address abhi isi device par save hota hai. Har billing computer par ek baar likhein.</p>
+              </div>
+              <div>
+                <label className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-1 block transition-colors">Default Print Theme</label>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">THERMAL 80mm printer ke liye hai, baaki sab A4 GST invoice hain.</p>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                   {['THERMAL', 'MODERN', 'CLASSIC', 'VINTAGE', 'LATEST'].map(theme => (
                     <div key={theme} onClick={() => setConfig({ ...config, invoiceLayout: theme })}

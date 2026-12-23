@@ -155,7 +155,7 @@ export default function SuperAdminAiControl() {
               value={config.AI_KNOWLEDGE_BASE}
               onChange={e => set('AI_KNOWLEDGE_BASE', e.target.value)}
               className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-indigo-400 resize-y leading-relaxed"
-              placeholder="e.g. Our platform supports retail, wholesale, jewellery, pharmacy, and grocery shops. GST rates in India: 0%, 5%, 12%, 18%, 28%..."/>
+              placeholder="e.g. Our platform supports retail, wholesale, jewellery, pharmacy, and grocery shops. GST rates in India: 0%, 5%, 18%, 40%..."/>
           </div>
 
           {/* Churn config */}

@@ -3,6 +3,11 @@ import { Search, ShoppingCart, User, Receipt, Plus, Minus, Trash2, Tag, FileText
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { enqueue } from '../api/offlineStore';
+import InvoicePrint from '../components/InvoicePrint';
+import { checkGstin } from '../utils/gst';
+import { isExpired, daysToExpiry } from '../utils/stockMeta';
+import { localDate } from '../utils/date';
+import { getShopAddress } from '../utils/session';
 import { toList } from '../utils/list';
 import * as XLSX from 'xlsx';
 import BarcodeScanner from '../components/BarcodeScanner';
@@ -95,6 +100,7 @@ const Billing = () => {
   const [scanPulse,      setScanPulse]      = useState(false); 
   const [cameraOpen,     setCameraOpen]     = useState(false); 
   const scanInputRef = useRef(null);
+  const searchRef = useRef(null);
   const [customerType, setCustomerType] = useState('B2C'); 
   const [customer, setCustomer] = useState({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
   const [suggestedCoupons, setSuggestedCoupons] = useState([]);
@@ -126,7 +132,23 @@ const Billing = () => {
   const payTimerRef = React.useRef(null);
   const payPollRef  = React.useRef(null);
   const [printInvoice, setPrintInvoice] = useState(null);
-  const [heldBills, setHeldBills] = useState([]);
+  const heldKey = `munshi_held_bills_${currentUser.id || ''}`;
+  const [heldBills, setHeldBills] = useState(() => {
+    try { const v = JSON.parse(localStorage.getItem(heldKey) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+  });
+  // Held bills stay after a refresh, a PIN lock or closing the browser
+  useEffect(() => {
+    try { localStorage.setItem(heldKey, JSON.stringify(heldBills)); } catch { /* storage full: still kept in memory */ }
+  }, [heldBills, heldKey]);
+  const [shopSettings, setShopSettings] = useState({ layout: 'THERMAL', profile: {} });
+  useEffect(() => {
+    if (currentUser.role !== 'ADMIN') return;
+    api.get('/settings').then(({ data }) => {
+      const { firmName, gstin, state, mobile, address } = data?.profile || {};
+      const profile = Object.fromEntries(Object.entries({ firmName, gstin, state, mobile, address }).filter(([, v]) => v));
+      setShopSettings({ layout: data?.config?.invoiceLayout || 'THERMAL', profile });
+    }).catch(() => {});
+  }, []);
   const [productLocations, setProductLocations] = useState({});
   const [showDayBook, setShowDayBook] = useState(false);
   const [dayBookData, setDayBookData] = useState(null);
@@ -336,7 +358,7 @@ const Billing = () => {
     if (customer.mobile.length !== 10)      return toast.error('Enter 10-digit mobile number!');
     if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
     if (!customer.name)                     return toast.error('Customer name is required!');
-    if (customerType === 'B2B' && !customer.gstin) return toast.error('GSTIN required for B2B!');
+    if (customerType === 'B2B' && !gstinCheck.valid) return toast.error(gstinCheck.error);
 
     const cfg = payConfig || await loadPayConfig();
     if (!cfg.hasRzp) return toast.error('Razorpay not configured. Add keys in Settings.');
@@ -463,7 +485,7 @@ const Billing = () => {
     } catch (err) { 
       const cachedInvoices = localStorage.getItem('munshi_invoices_cache');
       if (cachedInvoices) {
-        setAllInvoices(JSON.parse(cachedInvoices));
+        setAllInvoices(toList(JSON.parse(cachedInvoices), 'invoices'));
       }
     }
   };
@@ -508,17 +530,38 @@ const Billing = () => {
 
   const addToCart = (product) => {
     if (product.stock <= 0) return toast.error('Out of stock!');
+    if (isExpired(product)) return toast.error(`${product.name} expire ho chuka hai. Naya batch aaya ho to Inventory me expiry date badlein.`, { duration: 6000 });
     const existing = cart.find(item => item.productId === product.id);
     
-    const isWeightItem = product.unit === 'KG' || product.unit === 'GM';
-    const defaultQty = (tarazuConnected && isWeightItem && liveWeight > 0) ? liveWeight : 1;
+    // The scale reads kg; an item kept in grams needs grams
+    const isGram = ['G', 'GM'].includes(product.unit);
+    const isWeightItem = product.unit === 'KG' || isGram;
+    const defaultQty = (tarazuConnected && isWeightItem && liveWeight > 0) ? roundQty(isGram ? liveWeight * 1000 : liveWeight) : 1;
 
     if (existing) {
       if (existing.qty + defaultQty > product.stock) return toast.error('Max stock reached!');
       setCart(cart.map(item => item.productId === product.id ? { ...item, qty: roundQty(item.qty + defaultQty), qtyText: undefined } : item));
     } else {
-      setCart([...cart, { productId: product.id, name: product.name, rate: product.basePrice, gstRate: product.gstRate, hsnCode: product.hsnCode, qty: defaultQty, stock: product.stock }]);
+      setCart([...cart, { productId: product.id, name: product.name, rate: product.basePrice, gstRate: product.gstRate, hsnCode: product.hsnCode, qty: defaultQty, stock: product.stock, unit: product.unit, cost: Number(product.purchasePrice) || 0 }]);
     }
+    return true;
+  };
+
+  // Looks in the products already on this device first, so scanning is instant and works offline
+  const addScanned = async (raw) => {
+    const code = raw.startsWith('MUNSHI:') ? raw.split(':')[1] : raw;   // our own QR label
+    let product = products.find(p => p.barcode === code || (p.sku && p.sku.toLowerCase() === code.toLowerCase()));
+    if (!product) {
+      try { product = (await api.get(`/products/barcode/${encodeURIComponent(code)}`)).data; }
+      catch {
+        try { product = (await api.get(`/products/sku/${encodeURIComponent(code)}`)).data; } catch { /* not found */ }
+      }
+    }
+    if (!product?.id) { toast.error(`❌ No product found for: ${code}`, { duration: 2000 }); return; }
+    if (addToCart(product) !== true) return;
+    setScanPulse(true);
+    setTimeout(() => setScanPulse(false), 600);
+    toast.success(`✅ Added: ${product.name}`, { duration: 1500 });
   };
 
   const handleBarcodeScan = async (e) => {
@@ -526,42 +569,12 @@ const Billing = () => {
     const code = scanInput.trim();
     if (!code) return;
     setScanInput('');
-    try {
-      let product;
-      try {
-        const res = await api.get(`/products/barcode/${encodeURIComponent(code)}`);
-        product = res.data;
-      } catch {
-        const res = await api.get(`/products/sku/${encodeURIComponent(code)}`);
-        product = res.data;
-      }
-      addToCart(product);
-      setScanPulse(true);
-      setTimeout(() => setScanPulse(false), 600);
-      toast.success(`✅ Added: ${product.name}`, { duration: 1500 });
-    } catch {
-      toast.error(`❌ No product found for: ${code}`);
-    }
+    addScanned(code);
   };
 
   const handleCameraScan = async (code) => {
     if (!code?.trim()) return;
-    try {
-      let product;
-      try {
-        const res = await api.get(`/products/barcode/${encodeURIComponent(code.trim())}`);
-        product = res.data;
-      } catch {
-        const res = await api.get(`/products/sku/${encodeURIComponent(code.trim())}`);
-        product = res.data;
-      }
-      addToCart(product);
-      setScanPulse(true);
-      setTimeout(() => setScanPulse(false), 600);
-      toast.success(`📷 Added: ${product.name}`, { duration: 1500 });
-    } catch {
-      toast.error(`❌ Not found: ${code}`, { duration: 1500 });
-    }
+    addScanned(code.trim());
   };
 
   // Weights are added up in decimals: 0.1 + 0.2 must stay 0.3
@@ -674,6 +687,44 @@ const Billing = () => {
   const actualPaid = isFullPayment ? grandTotal : (paidAmount === '' ? 0 : Number(paidAmount));
   const dueAmount = grandTotal - actualPaid;
 
+  const gstinCheck = checkGstin(customer.gstin);
+  // Place of supply decides IGST or CGST+SGST, so it follows the buyer's GSTIN
+  const typeGstin = (value) => {
+    const c = checkGstin(value);
+    setCustomer({ ...customer, gstin: value.toUpperCase().trim(), ...(c.valid ? { state: c.state } : {}) });
+  };
+
+  // Only the owner sees cost. Discount is counted, GST is not income.
+  const billCost   = cart.reduce((s, i) => s + (i.cost || 0) * i.qty, 0);
+  const lossAmount = currentUser.role === 'ADMIN' && cart.length && cart.every(i => i.cost > 0) ? billCost - (subtotal - discountAmount) : 0;
+
+  // Agreed rate for one customer (owner only); GST is then charged on the agreed rate
+  const changeRate = (id, text) => setCart(cart.map(i => i.productId === id ? { ...i, rate: Math.max(0, Number(text) || 0), rateText: text } : i));
+  const settleRate = (id) => setCart(cart.map(i => i.productId === id
+    ? { ...i, rate: i.rate > 0 ? i.rate : Number(products.find(p => p.id === id)?.basePrice) || 0, rateText: undefined } : i));
+
+  // Keyboard: F2 search, F4 scanner, F8 hold, F9 bill. The ref keeps the handler on the latest cart.
+  const hotkeys = useRef({});
+  useEffect(() => {
+    hotkeys.current = {
+      F2: () => { setScanMode(false); setTimeout(() => searchRef.current?.focus(), 50); },
+      F4: () => { setScanMode(true); setTimeout(() => scanInputRef.current?.focus(), 50); },
+      F8: handleHoldBill,
+      F9: () => { if (!isSubmitting) handleGenerateBill(); },
+    };
+  });
+  useEffect(() => {
+    const onKey = (e) => {
+      const run = hotkeys.current[e.key];
+      if (!run || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      if (document.querySelector('.fixed.inset-0')) return;   // a window (bill, payment, PIN) is open
+      run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const handleHoldBill = () => {
     if (cart.length === 0) return toast.error("Cart is empty! Nothing to hold.");
     if (!customer.name) return toast.error("Please enter Customer Name to identify this bill.");
@@ -695,7 +746,16 @@ const Billing = () => {
     if (cart.length > 0) return toast.error("Please clear or hold the current cart first!");
     const held = heldBills.find(b => b.id === holdId);
     if(held) {
-      setCart(held.cart); setCustomer(held.customer); setCustomerType(held.customerType);
+      // Stock may have changed while the bill was on hold
+      const short = [];
+      setCart(held.cart.map(item => {
+        const p = products.find(x => x.id === item.productId);
+        const stock = p ? Number(p.stock) : item.stock;
+        if (item.qty > stock) short.push(item.name);
+        return { ...item, stock, qty: Math.min(item.qty, Math.max(0, stock)), qtyText: undefined };
+      }));
+      if (short.length) toast.error(`Stock kam ho gaya: ${short.join(', ')}. Quantity check karein.`, { duration: 6000 });
+      setCustomer(held.customer); setCustomerType(held.customerType);
       setAppliedDiscount(held.appliedDiscount); setManualDiscountInput(held.manualDiscountInput); setManualDiscountType(held.manualDiscountType);
       setHeldBills(heldBills.filter(b => b.id !== holdId));
       toast.success("Bill Resumed!");
@@ -720,33 +780,16 @@ const Billing = () => {
     setShowDayBook(true);
   };
 
-  const handleGenerateBill = async () => {
-    if (cart.length === 0) return toast.error('Cart is empty!');
-    if (customer.mobile.length !== 10) return toast.error('Enter 10-digit mobile number!');
-    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
-    if (!customer.name) return toast.error('Customer name is required!');
-    if (customerType === 'B2B' && !customer.gstin) return toast.error('GSTIN is required for B2B!');
-
-    setIsSubmitting(true);
-    
-    const payload = {
-      customerMobile: customer.mobile, customerName: customer.name, customerEmail: customer.email, 
-      customerFirmName: customerType === 'B2B' ? customer.firmName : undefined,
-      customerGstin: customerType === 'B2B' ? customer.gstin : undefined,
-      customerState: customer.state, 
-      items: cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate })),
-      discount: discountAmount, paidAmount: actualPaid, paymentMode, referenceNo
-    };
-
-    const simulatedInvoice = {
-      invoiceNumber: 'SYNC-PENDING', 
+  /** The cart in the shape of a server invoice: for offline bills and estimates */
+  const draftInvoice = (extra) => ({
       date: new Date().toISOString(),
       partyName: customer.name,
       party: { mobile: customer.mobile, gstin: customer.gstin, state: customer.state, firmName: customer.firmName },
       admin: currentUser,
       items: cart.map(item => ({
         id: item.productId,
-        product: { name: item.name, hsnCode: item.hsnCode, gstRate: item.gstRate },
+        product: { name: item.name, hsnCode: item.hsnCode, gstRate: item.gstRate, unit: item.unit },
+        gstRate: item.gstRate,
         quantity: item.qty,
         rate: item.rate,
         taxableAmt: item.rate * item.qty,
@@ -763,7 +806,34 @@ const Billing = () => {
       grandTotal: grandTotal,
       paidAmount: actualPaid,
       dueAmount: dueAmount,
-      paymentStatus: isFullPayment ? 'PAID' : (actualPaid > 0 ? 'PARTIAL' : 'UNPAID')
+      paymentStatus: isFullPayment ? 'PAID' : (actualPaid > 0 ? 'PARTIAL' : 'UNPAID'),
+      ...extra,
+  });
+
+  const handleEstimate = () => {
+    if (cart.length === 0) return toast.error('Cart is empty!');
+    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
+    const d = new Date();
+    const no = `EST-${localDate(d).replace(/-/g, '')}-${d.toTimeString().slice(0, 8).replace(/:/g, '')}`;
+    setPrintInvoice(draftInvoice({ invoiceNumber: no, isEstimate: true, partyName: customer.name || 'Customer' }));
+  };
+
+  const handleGenerateBill = async () => {
+    if (cart.length === 0) return toast.error('Cart is empty!');
+    if (customer.mobile.length !== 10) return toast.error('Enter 10-digit mobile number!');
+    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
+    if (!customer.name) return toast.error('Customer name is required!');
+    if (customerType === 'B2B' && !gstinCheck.valid) return toast.error(gstinCheck.error);
+
+    setIsSubmitting(true);
+    
+    const payload = {
+      customerMobile: customer.mobile, customerName: customer.name, customerEmail: customer.email, 
+      customerFirmName: customerType === 'B2B' ? customer.firmName : undefined,
+      customerGstin: customerType === 'B2B' ? customer.gstin : undefined,
+      customerState: customer.state, 
+      items: cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate })),
+      discount: discountAmount, paidAmount: actualPaid, paymentMode, referenceNo
     };
 
     const deductStockLocally = () => {
@@ -811,7 +881,7 @@ const Billing = () => {
         toast.success('Offline Mode: Bill locally save ho gaya! 💾');
         
         deductStockLocally(); 
-        setPrintInvoice(simulatedInvoice); 
+        setPrintInvoice(draftInvoice({ invoiceNumber: 'SYNC-PENDING' })); 
         
         setCart([]); setCustomer({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
         setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); 
@@ -886,8 +956,6 @@ const Billing = () => {
     const itemUnitPriceWithGst = item.total / item.quantity;
     return sum + (itemUnitPriceWithGst * qtyReturning);
   }, 0) : 0;
-
-  const executePrint = () => { window.print(); };
 
   const [subscriptionBlocked, setSubscriptionBlocked] = useState(false);
   const [subscriptionReason,  setSubscriptionReason]  = useState('');
@@ -966,23 +1034,6 @@ const Billing = () => {
   return (
     <>
     <div className="max-w-[1600px] mx-auto xl:h-[calc(100vh-5rem)] flex flex-col gap-3 relative">
-      <style>
-        {`
-          @media print {
-            body * { visibility: hidden; }
-            #printable-invoice-container, #printable-invoice-container * { visibility: visible; }
-            #printable-invoice-container { 
-              position: absolute !important; left: 0 !important; top: 0 !important; 
-              width: 100% !important; margin: 0 !important; padding: 0 !important; 
-              border: none !important; box-shadow: none !important; background: white !important;
-              color: black !important;
-            }
-            .no-print { display: none !important; }
-            @page { margin: 5mm; }
-            ::-webkit-scrollbar { display: none; }
-          }
-        `}
-      </style>
       <div className="flex flex-wrap gap-2 justify-between items-center bg-white dark:bg-slate-900 p-3 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 flex-shrink-0">
         <div className="flex items-center gap-4">
           <h1 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -1092,7 +1143,8 @@ const Billing = () => {
             </div>
             {customerType === 'B2B' && (
               <div className="space-y-1.5 pt-1 border-t border-amber-100 dark:border-amber-900/50">
-                <input type="text" placeholder="🏢 GSTIN Number *" value={customer.gstin} onChange={e => setCustomer({...customer, gstin: e.target.value})} className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none text-xs bg-amber-50 dark:bg-amber-900/20 dark:text-amber-100 uppercase font-mono tracking-wider transition-colors"/>
+                <input type="text" placeholder="🏢 GSTIN Number *" value={customer.gstin} maxLength={15} onChange={e => typeGstin(e.target.value)} className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none text-xs bg-amber-50 dark:bg-amber-900/20 dark:text-amber-100 uppercase font-mono tracking-wider transition-colors"/>
+                {customer.gstin && <p className={`text-[10px] font-bold px-1 ${gstinCheck.valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>{gstinCheck.valid ? `✓ ${gstinCheck.state}` : gstinCheck.error}</p>}
                 <input type="text" placeholder="🏪 Firm / Shop Name" value={customer.firmName} onChange={e => setCustomer({...customer, firmName: e.target.value})} className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none text-xs bg-amber-50 dark:bg-amber-900/20 dark:text-amber-100 transition-colors"/>
               </div>
             )}
@@ -1121,7 +1173,7 @@ const Billing = () => {
                   {scanMode ? (
                     <><Zap className="absolute left-3 top-1/2 -translate-y-1/2 text-green-600 animate-pulse" size={14}/><input ref={scanInputRef} type="text" value={scanInput} onChange={e => setScanInput(e.target.value)} onKeyDown={handleBarcodeScan} placeholder="Scan or type EAN-13 / SKU → Enter" className="w-full pl-8 pr-3 py-2 border-2 border-green-400 dark:border-green-600 rounded-lg focus:ring-2 focus:ring-green-500 outline-none text-sm font-mono bg-green-50 dark:bg-slate-800 dark:text-slate-100 transition-colors" autoFocus/></>
                   ) : (
-                    <><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={14}/><input type="text" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} placeholder="Search product — type name, brand, category..." className="w-full pl-8 pr-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors" autoFocus/></>
+                    <><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={14}/><input ref={searchRef} type="text" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} placeholder="Search product — type name, brand, category..." className="w-full pl-8 pr-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors" autoFocus/></>
                   )}
                 </div>
               </div>
@@ -1144,6 +1196,7 @@ const Billing = () => {
                                 {product.sku && <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono bg-slate-100 dark:bg-slate-800 px-1 rounded">{product.sku}</span>}
                                 <span className={`text-[10px] font-bold ${product.stock > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>{product.stock > 0 ? `${product.stock} in stock` : '⚠ Out of stock'}</span>
                                 <span className="text-[10px] text-blue-500 dark:text-blue-400 font-bold">{product.gstRate}% GST</span>
+                                {daysToExpiry(product) !== null && daysToExpiry(product) <= 30 && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">{isExpired(product) ? 'Expired' : `Expiry ${daysToExpiry(product)} din`}</span>}
                               </div>
                               {locs.length > 0 && (
                                 <div className="flex flex-wrap gap-1 mt-1">
@@ -1223,7 +1276,9 @@ const Billing = () => {
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{item.name}</span>
                             </div>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">₹{item.rate} · <span className="text-blue-600 dark:text-blue-400 font-bold">{item.gstRate}% GST</span></span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">₹{currentUser.role === 'ADMIN'
+                              ? <input type="number" min="0" step="any" aria-label={`${item.name} rate`} title="Rate badal sakte hain" value={item.rateText ?? item.rate} onChange={e => changeRate(item.productId, e.target.value)} onBlur={() => settleRate(item.productId)} className="w-14 bg-transparent border-b border-dashed border-slate-400 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 hide-arrows"/>
+                              : item.rate} · <span className="text-blue-600 dark:text-blue-400 font-bold">{item.gstRate}% GST</span></span>
 
                             {/* 🔥 Smart fulfillment guide */}
                             {locs.length > 0 && (
@@ -1336,6 +1391,9 @@ const Billing = () => {
                 <span className="text-slate-300 text-sm font-semibold">Grand Total</span>
                 <span className="text-white text-2xl font-black">₹{grandTotal.toFixed(2)}</span>
               </div>
+              {lossAmount > 0.01 && (
+                <div className="bg-amber-400 text-slate-900 text-[11px] text-center px-2 py-1 rounded-lg font-bold">Is bill me ₹{lossAmount.toFixed(2)} ka nuksan hai</div>
+              )}
               {dueAmount > 0 && (
                 <div className="bg-red-500/20 border border-red-500/30 text-red-300 text-[10px] text-center px-2 py-1 rounded-lg font-bold">
                   ⚠ Udhaar: ₹{dueAmount.toFixed(2)} added to Khata
@@ -1375,9 +1433,10 @@ const Billing = () => {
                 <button type="button" onClick={() => openPayModal('upi')} className="flex-1 bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black py-2 rounded-lg transition-colors">📱 UPI QR</button>
               </div>
             </div>
-            <div className="flex gap-2 px-3 pb-3">
-              <button onClick={handleHoldBill} className="w-1/3 bg-amber-500 hover:bg-amber-600 text-white py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1 transition-colors"><PauseCircle size={14}/> Hold</button>
-              <button disabled={isSubmitting} onClick={handleGenerateBill} className="w-2/3 bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-600 dark:disabled:bg-slate-700 text-white py-2.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-colors shadow-md">
+            <div className="flex flex-wrap gap-2 px-3 pb-3">
+              <button onClick={handleEstimate} title="Estimate / quotation print karein" className="flex-1 bg-slate-600 hover:bg-slate-500 text-white px-3 py-2 rounded-xl font-black text-xs">Estimate</button>
+              <button onClick={handleHoldBill} title="F8" className="flex-1 bg-amber-500 hover:bg-amber-600 text-white py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1 transition-colors"><PauseCircle size={14}/> Hold</button>
+              <button disabled={isSubmitting} onClick={handleGenerateBill} title="F9" className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-600 dark:disabled:bg-slate-700 text-white py-2.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-colors shadow-md">
                 <Receipt size={16}/> {isSubmitting ? 'Please wait...' : 'Generate Bill'}
               </button>
             </div>
@@ -1653,84 +1712,7 @@ const Billing = () => {
           </div>
         </div>
       )}
-      {printInvoice && (
-        <div className="fixed inset-0 bg-slate-900/80 flex items-center justify-center p-4 z-50 print:bg-white print:p-0">
-          <div className="bg-slate-100 dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-5xl h-[95vh] flex flex-col overflow-hidden print:h-auto print:shadow-none print:w-full">
-            <div className="p-4 border-b border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 flex justify-between items-center flex-shrink-0 no-print">
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><Printer className="text-indigo-600 dark:text-indigo-400"/> Print Invoice</h2>
-              <div className="flex items-center gap-4">
-                <button onClick={executePrint} className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg font-bold flex items-center gap-2 shadow-sm transition-colors"><Printer size={18}/> Print Now</button>
-                <button onClick={() => setPrintInvoice(null)} className="bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 p-2 rounded-lg transition-colors"><X size={20}/></button>
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 md:p-8 flex justify-center bg-slate-200 dark:bg-slate-800 custom-scrollbar print:bg-white print:p-0 print:overflow-visible">
-              <div id="printable-invoice-container" className="bg-white dark:bg-white shadow-xl mx-auto p-3 text-black dark:text-black font-mono leading-tight w-[80mm] print:w-full print:shadow-none print:p-0">
-                <div className="text-center mb-2">
-                  <h1 className="text-lg font-bold uppercase">{printInvoice.admin?.firmName || 'MY FIRM'}</h1>
-                  <p className="text-[10px]">{printInvoice.admin?.state || ADMIN_STATE}</p>
-                  <p className="text-[10px]">GSTIN: {printInvoice.admin?.gstin || 'URD'}</p>
-                  <p className="text-[10px]">Ph: {printInvoice.admin?.mobile}</p>
-                </div>
-                <div className="border-t border-dashed border-black my-1"></div>
-                <div className="text-[10px] mb-1">
-                  <p>Bill No: {printInvoice.invoiceNumber}</p>
-                  <p>Date: {new Date(printInvoice.date).toLocaleString('en-IN')}</p>
-                  <p>Customer: {printInvoice.partyName}</p>
-                  {printInvoice.party?.mobile && <p>Ph: {printInvoice.party?.mobile}</p>}
-                  {printInvoice.party?.gstin && <p>GSTIN: {printInvoice.party?.gstin}</p>}
-                </div>
-                <div className="border-t border-dashed border-black my-1"></div>
-                <table className="w-full text-[10px] text-left">
-                  <thead>
-                    <tr className="border-b border-black">
-                      <th className="py-1 w-1/2">Item</th>
-                      <th className="py-1 text-center">Qty</th>
-                      <th className="py-1 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {printInvoice.items?.map(item => (
-                      <tr key={item.id}>
-                        <td className="py-1 align-top pr-1">{item.product?.name} <br/><span className="text-[8px] text-gray-600">₹{item.rate} + GST</span></td>
-                        <td className="py-1 align-top text-center">{item.quantity}</td>
-                        <td className="py-1 align-top text-right">₹{item.total.toFixed(2)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="border-t border-black my-1"></div>
-                <div className="text-[10px] space-y-0.5 mt-1">
-                  <div className="flex justify-between"><span>Subtotal:</span> <span>₹{printInvoice.totalTaxable.toFixed(2)}</span></div>
-                  {(printInvoice.totalIgst || 0) > 0 ? (
-                    <div className="flex justify-between"><span>IGST:</span> <span>₹{printInvoice.totalIgst.toFixed(2)}</span></div>
-                  ) : (
-                    <>
-                      <div className="flex justify-between"><span>CGST:</span> <span>₹{(printInvoice.totalCgst || 0).toFixed(2)}</span></div>
-                      <div className="flex justify-between"><span>SGST:</span> <span>₹{(printInvoice.totalSgst || 0).toFixed(2)}</span></div>
-                    </>
-                  )}
-                  {printInvoice.discount > 0 && <div className="flex justify-between"><span>Discount:</span> <span>- ₹{printInvoice.discount.toFixed(2)}</span></div>}
-                </div>
-                <div className="border-t border-dashed border-black my-1"></div>
-                <div className="flex justify-between font-black text-sm my-1">
-                  <span>GRAND TOTAL</span>
-                  <span>₹{printInvoice.grandTotal.toFixed(2)}</span>
-                </div>
-                <div className="text-[10px]">
-                  <div className="flex justify-between"><span>Paid ({printInvoice.paymentStatus}):</span> <span>₹{printInvoice.paidAmount.toFixed(2)}</span></div>
-                  {printInvoice.dueAmount > 0 && <div className="flex justify-between font-bold text-red-600"><span>Due:</span> <span>₹{printInvoice.dueAmount.toFixed(2)}</span></div>}
-                </div>
-                <div className="border-t border-dashed border-black my-2"></div>
-                <div className="text-center text-[9px] mt-2 mb-4">
-                  <p>Thank you for shopping with us!</p>
-                  <p>Visit Again</p>
-                  <p className="mt-1 text-[8px] text-gray-400">Powered by munshiPro</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {printInvoice && <InvoicePrint invoice={printInvoice} shop={{ ...currentUser, address: getShopAddress(), ...shopSettings.profile }} layout={shopSettings.layout} onClose={() => setPrintInvoice(null)}/>}
       {showPayModal && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate }                from 'react-router-dom';
 import { useQuery, useQueryClient }            from '@tanstack/react-query';
 import {
-  LayoutDashboard, Receipt, Package, Users, Settings, LogOut, Package2,
+  Brain, LayoutDashboard, Receipt, Package, Users, Settings, LogOut, Package2,
   Tag, LifeBuoy, PackageSearch, Truck, BarChart, ShoppingCart, WalletCards,
   UserCog, Shield, FileText, ScanLine, ArrowLeftRight, Star,
   Bell, X, Moon, Sun, Lock, Zap, AlertTriangle, BookMarked,
@@ -34,6 +34,7 @@ const ALL_MENU_ITEMS = [
   { name: 'Dashboard',          icon: <LayoutDashboard size={20}/>, path: '/dashboard',       permKey: 'canViewDashboard',   adminOnly: false, feature: null              },
   { name: 'Billing / POS',      icon: <Receipt size={20}/>,        path: '/billing',          permKey: 'canBill',            adminOnly: false, feature: null              },
   { name: 'Inventory',          icon: <Package size={20}/>,        path: '/inventory',        permKey: 'canViewInventory',   adminOnly: false, feature: null              },
+  { name: 'Smart Inventory',    icon: <Brain size={20}/>,          path: '/smart-inventory',  permKey: null,                 adminOnly: true,  feature: null              },
   { name: 'Stock Movements',    icon: <ArrowLeftRight size={20}/>, path: '/stock-movements',  permKey: 'canViewInventory',   adminOnly: false, feature: null              },
   { name: 'Barcodes & Labels',  icon: <ScanLine size={20}/>,       path: '/barcodes',         permKey: 'canViewInventory',   adminOnly: false, feature: null              },
   { name: 'Customers',          icon: <Users size={20}/>,          path: '/customers',        permKey: 'canViewCustomers',   adminOnly: false, feature: null              },

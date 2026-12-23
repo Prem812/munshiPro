@@ -1,0 +1,218 @@
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { FileText, MessageCircle, Printer, Receipt, X } from 'lucide-react';
+import { amountInWords, hsnSummary, stateCode } from '../utils/gst';
+
+const money = (n) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Settings → Invoice → Default Print Theme. Everything except THERMAL is an A4 page.
+const A4_THEMES = {
+  MODERN:  { accent: '#1d4ed8', font: 'Inter, Arial, sans-serif' },
+  CLASSIC: { accent: '#000000', font: 'Arial, sans-serif' },
+  VINTAGE: { accent: '#78350f', font: 'Georgia, serif' },
+  LATEST:  { accent: '#047857', font: 'Inter, Arial, sans-serif' },
+};
+
+const docTitle = (inv) => inv.isEstimate ? 'ESTIMATE' : inv.invoiceNumber === 'SYNC-PENDING' ? 'PROVISIONAL BILL' : 'TAX INVOICE';
+const billNo   = (inv) => inv.invoiceNumber === 'SYNC-PENDING' ? 'Internet aane par milega' : inv.invoiceNumber;
+
+const whatsappLink = (inv, shop) => {
+  const mobile = String(inv.party?.mobile || '').replace(/\D/g, '').slice(-10);
+  if (mobile.length !== 10) return null;
+  const lines = [
+    `*${shop.firmName || 'munshiPro'}*`,
+    `${inv.isEstimate ? 'Estimate' : 'Bill'}${inv.invoiceNumber === 'SYNC-PENDING' ? '' : ` No: ${inv.invoiceNumber}`}`,
+    `Date: ${new Date(inv.date).toLocaleDateString('en-IN')}`, '',
+    ...(inv.items || []).map(i => `${i.product?.name} x ${i.quantity} = ₹${money(i.total)}`), '',
+    ...(inv.discount > 0 ? [`Discount: ₹${money(inv.discount)}`] : []),
+    `*Total: ₹${money(inv.grandTotal)}*`,
+    ...(!inv.isEstimate && inv.dueAmount > 0 ? [`Baaki: ₹${money(inv.dueAmount)}`] : []),
+    '', 'Dhanyavaad!',
+  ];
+  return `https://wa.me/91${mobile}?text=${encodeURIComponent(lines.join('\n'))}`;
+};
+
+const Row = ({ label, value, bold }) => (
+  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: bold ? 700 : 400 }}><span>{label}</span><span>{value}</span></div>
+);
+
+const Thermal = ({ inv, shop }) => {
+  const line = <div style={{ borderTop: '1px dashed #000', margin: '4px 0' }}/>;
+  return (
+    <div className="font-mono" style={{ color: '#000', background: '#fff', fontSize: 11, lineHeight: 1.3 }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ fontSize: 17, fontWeight: 700, textTransform: 'uppercase' }}>{shop.firmName || 'MY FIRM'}</div>
+        {shop.address && <div>{shop.address}</div>}
+        <div>{shop.state}</div>
+        <div>{shop.gstin ? `GSTIN: ${shop.gstin}` : 'GST: Unregistered'}</div>
+        {shop.mobile && <div>Ph: {shop.mobile}</div>}
+        <div style={{ fontWeight: 700, marginTop: 3 }}>{docTitle(inv)}</div>
+      </div>
+      {line}
+      <div>{inv.isEstimate ? 'Estimate' : 'Bill'} No: {billNo(inv)}</div>
+      <div>Date: {new Date(inv.date).toLocaleString('en-IN')}</div>
+      <div>Customer: {inv.party?.firmName || inv.partyName}</div>
+      {inv.party?.mobile && <div>Ph: {inv.party.mobile}</div>}
+      {inv.party?.gstin && <div>GSTIN: {inv.party.gstin}</div>}
+      {line}
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead><tr style={{ borderBottom: '1px solid #000' }}><th style={{ textAlign: 'left' }}>Item</th><th>Qty</th><th style={{ textAlign: 'right' }}>Total</th></tr></thead>
+        <tbody>
+          {(inv.items || []).map(i => (
+            <tr key={i.id} style={{ verticalAlign: 'top' }}>
+              <td style={{ padding: '2px 4px 2px 0' }}>{i.product?.name}<br/><span style={{ fontSize: 9 }}>{i.product?.hsnCode ? `HSN ${i.product.hsnCode} · ` : ''}₹{i.rate} + GST</span></td>
+              <td style={{ textAlign: 'center' }}>{i.quantity}</td>
+              <td style={{ textAlign: 'right' }}>{money(i.total)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {line}
+      <Row label="Subtotal" value={`₹${money(inv.totalTaxable)}`}/>
+      {hsnSummary(inv.items).filter(h => h.rate > 0).reduce((rates, h) => {
+        const r = rates.find(x => x.rate === h.rate);
+        if (r) { r.cgst += h.cgst; r.sgst += h.sgst; r.igst += h.igst; } else rates.push({ ...h });
+        return rates;
+      }, []).map(h => h.igst > 0
+        ? <Row key={h.rate} label={`IGST ${h.rate}%`} value={`₹${money(h.igst)}`}/>
+        : <React.Fragment key={h.rate}><Row label={`CGST ${h.rate / 2}%`} value={`₹${money(h.cgst)}`}/><Row label={`SGST ${h.rate / 2}%`} value={`₹${money(h.sgst)}`}/></React.Fragment>)}
+      {inv.discount > 0 && <Row label="Discount" value={`- ₹${money(inv.discount)}`}/>}
+      {line}
+      <div style={{ fontSize: 15 }}><Row bold label="GRAND TOTAL" value={`₹${money(inv.grandTotal)}`}/></div>
+      {!inv.isEstimate && <Row label={`Paid (${inv.paymentStatus})`} value={`₹${money(inv.paidAmount)}`}/>}
+      {!inv.isEstimate && inv.dueAmount > 0 && <Row bold label="Due" value={`₹${money(inv.dueAmount)}`}/>}
+      {line}
+      <div style={{ textAlign: 'center', fontSize: 10 }}>
+        <div>{inv.isEstimate ? 'Ye bill nahi hai. Rate badal sakte hain.' : 'Thank you for shopping with us!'}</div>
+        <div style={{ fontSize: 8, color: '#666', marginTop: 3 }}>Powered by munshiPro</div>
+      </div>
+    </div>
+  );
+};
+
+const A4 = ({ inv, shop, theme }) => {
+  const { accent, font } = A4_THEMES[theme] || A4_THEMES.MODERN;
+  const inter = (inv.totalIgst || 0) > 0;
+  const cell = { border: '1px solid #94a3b8', padding: '5px 6px' };
+  const right = { ...cell, textAlign: 'right' };
+  const head = { ...cell, background: accent, color: '#fff', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' };
+  const place = inv.party?.state || shop.state;
+  const hsn = hsnSummary(inv.items);
+  return (
+    <div style={{ color: '#000', background: '#fff', fontFamily: font, fontSize: 12, lineHeight: 1.4 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: `3px solid ${accent}`, paddingBottom: 10, gap: 20 }}>
+        <div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{shop.firmName || 'MY FIRM'}</div>
+          {shop.address && <div>{shop.address}</div>}
+          <div>{shop.state}{stateCode(shop.state) && ` (Code ${stateCode(shop.state)})`}{shop.mobile && ` · Ph: ${shop.mobile}`}</div>
+          <div><b>GSTIN:</b> {shop.gstin || 'Unregistered'}</div>
+        </div>
+        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <div style={{ fontSize: 18, fontWeight: 800 }}>{docTitle(inv)}</div>
+          <div><b>No:</b> {billNo(inv)}</div>
+          <div><b>Date:</b> {new Date(inv.date).toLocaleDateString('en-IN')}</div>
+          <div><b>Place of supply:</b> {place}{stateCode(place) && ` (${stateCode(place)})`}</div>
+          <div><b>Reverse charge:</b> No</div>
+        </div>
+      </div>
+      <div style={{ margin: '10px 0' }}>
+        <div style={{ fontSize: 10, color: '#475569', textTransform: 'uppercase', fontWeight: 700 }}>Bill to</div>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>{inv.party?.firmName || inv.partyName}</div>
+        {inv.party?.firmName && <div>{inv.partyName}</div>}
+        {inv.party?.address && <div>{inv.party.address}</div>}
+        <div>{[inv.party?.mobile && `Ph: ${inv.party.mobile}`, inv.party?.gstin && `GSTIN: ${inv.party.gstin}`].filter(Boolean).join(' · ')}</div>
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead><tr>
+          <th style={head}>#</th><th style={{ ...head, textAlign: 'left' }}>Item</th><th style={head}>HSN</th><th style={head}>Qty</th>
+          <th style={head}>Rate</th><th style={head}>Taxable</th><th style={head}>GST</th><th style={head}>Amount</th>
+        </tr></thead>
+        <tbody>
+          {(inv.items || []).map((i, n) => {
+            const tax = (i.cgstAmt || 0) + (i.sgstAmt || 0) + (i.igstAmt || 0);
+            const rate = hsnSummary([i])[0].rate;
+            return (
+              <tr key={i.id} style={{ breakInside: 'avoid' }}>
+                <td style={{ ...cell, textAlign: 'center' }}>{n + 1}</td><td style={cell}>{i.product?.name}</td>
+                <td style={{ ...cell, textAlign: 'center' }}>{i.product?.hsnCode || '-'}</td>
+                <td style={right}>{i.quantity} {i.product?.unit || ''}</td><td style={right}>{money(i.rate)}</td>
+                <td style={right}>{money(i.taxableAmt)}</td><td style={right}>{money(tax)}<br/><span style={{ fontSize: 10 }}>{rate}%</span></td>
+                <td style={{ ...right, fontWeight: 700 }}>{money(i.total)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 24, marginTop: 10, breakInside: 'avoid' }}>
+        <div style={{ flex: 1 }}>
+          <div><b>Amount in words:</b><br/>{amountInWords(inv.grandTotal)}</div>
+        </div>
+        <div style={{ width: 240 }}>
+          <Row label="Taxable value" value={money(inv.totalTaxable)}/>
+          {inter ? <Row label="IGST" value={money(inv.totalIgst)}/> : <><Row label="CGST" value={money(inv.totalCgst)}/><Row label="SGST" value={money(inv.totalSgst)}/></>}
+          {inv.discount > 0 && <Row label="Discount" value={`- ${money(inv.discount)}`}/>}
+          <div style={{ borderTop: `2px solid ${accent}`, marginTop: 4, paddingTop: 4, fontSize: 16 }}><Row bold label="Total" value={`₹${money(inv.grandTotal)}`}/></div>
+          {!inv.isEstimate && <Row label="Paid" value={money(inv.paidAmount)}/>}
+          {!inv.isEstimate && inv.dueAmount > 0 && <Row bold label="Balance due" value={money(inv.dueAmount)}/>}
+        </div>
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 14, fontSize: 11, breakInside: 'avoid' }}>
+        <thead><tr><th style={cell}>HSN</th><th style={cell}>GST %</th><th style={cell}>Taxable</th>{inter ? <th style={cell}>IGST</th> : <><th style={cell}>CGST</th><th style={cell}>SGST</th></>}</tr></thead>
+        <tbody>{hsn.map(h => (
+          <tr key={`${h.hsn}${h.rate}`}><td style={{ ...cell, textAlign: 'center' }}>{h.hsn}</td><td style={{ ...cell, textAlign: 'center' }}>{h.rate}%</td><td style={right}>{money(h.taxable)}</td>
+            {inter ? <td style={right}>{money(h.igst)}</td> : <><td style={right}>{money(h.cgst)}</td><td style={right}>{money(h.sgst)}</td></>}</tr>
+        ))}</tbody>
+      </table>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 40, breakInside: 'avoid' }}>
+        <div style={{ fontSize: 10, color: '#475569' }}>{inv.isEstimate ? 'Ye estimate hai, tax invoice nahi.' : 'Thank you for your business.'} · Powered by munshiPro</div>
+        <div style={{ textAlign: 'center', borderTop: '1px solid #000', paddingTop: 4, width: 200 }}>For {shop.firmName || 'MY FIRM'}<br/>Authorised signatory</div>
+      </div>
+    </div>
+  );
+};
+
+const FORMAT_KEY = 'munshi_bill_format';
+const savedFormat = () => { try { return localStorage.getItem(FORMAT_KEY); } catch { return null; } };
+
+/** Bill / estimate preview with thermal and A4 formats, print and WhatsApp. */
+const InvoicePrint = ({ invoice, shop: shopFromSettings, layout = 'THERMAL', onClose }) => {
+  const shop = { ...shopFromSettings, ...Object.fromEntries(Object.entries(invoice.admin || {}).filter(([, v]) => v)) };
+  const [picked, setPicked] = useState(savedFormat);          // this device's own choice wins (counter PC vs office PC)
+  const isA4 = picked ? picked === 'A4' : layout !== 'THERMAL';
+  const pick = (f) => { setPicked(f); try { localStorage.setItem(FORMAT_KEY, f); } catch { /* only a convenience */ } };
+  const wa = whatsappLink(invoice, shop);
+  const page = isA4 ? <A4 inv={invoice} shop={shop} theme={layout}/> : <Thermal inv={invoice} shop={shop}/>;
+  const tab = (on) => `flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold ${on ? 'bg-white dark:bg-slate-600 text-indigo-700 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}`;
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/80 flex items-center justify-center p-2 sm:p-4 z-50">
+      <div className="bg-slate-100 dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-5xl h-[95vh] flex flex-col overflow-hidden">
+        <div className="p-3 sm:p-4 border-b border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap gap-2 justify-between items-center flex-shrink-0">
+          <div className="flex items-center gap-3">
+            <h2 className="font-bold text-slate-800 dark:text-slate-100">{invoice.isEstimate ? 'Estimate' : 'Bill'}</h2>
+            <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+              <button onClick={() => pick('THERMAL')} className={tab(!isA4)}><Receipt size={14}/> Thermal</button>
+              <button onClick={() => pick('A4')} className={tab(isA4)}><FileText size={14}/> A4</button>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {wa && <a href={wa} target="_blank" rel="noreferrer" className="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg font-bold text-sm flex items-center gap-1.5"><MessageCircle size={16}/> WhatsApp</a>}
+            <button onClick={() => window.print()} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-1.5"><Printer size={16}/> Print Now</button>
+            <button onClick={onClose} aria-label="Band karein" className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 p-2 rounded-lg"><X size={18}/></button>
+          </div>
+        </div>
+        <div className="flex-1 overflow-auto p-3 md:p-8 bg-slate-200 dark:bg-slate-800">
+          <div className="shadow-xl mx-auto" style={{ background: '#fff', width: isA4 ? '210mm' : '80mm', padding: isA4 ? '10mm' : '3mm' }}>{page}</div>
+        </div>
+      </div>
+      {/* Printed copy sits outside the app, so a long bill can run over several pages */}
+      {createPortal(
+        <div id="print-root">
+          <style>{`#print-root{display:none}@media print{#root{display:none!important}#print-root{display:block}@page{${isA4 ? 'size:A4;margin:10mm' : 'margin:3mm'}}}`}</style>
+          {page}
+        </div>, document.body)}
+    </div>
+  );
+};
+
+export default InvoicePrint;

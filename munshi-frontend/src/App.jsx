@@ -37,6 +37,7 @@ import Employees            from './pages/Employees';
 import GstReturn            from './pages/GstReturn';
 import EInvoice             from './pages/EInvoice';
 import TallyExport          from './pages/TallyExport';
+import SmartInventory       from './pages/SmartInventory';
 import AuditLogs            from './pages/AuditLogs';
 import LoyaltySummary       from './pages/LoyaltySummary';
 import MultiStore           from './pages/MultiStore';
@@ -143,6 +144,7 @@ function App() {
           <Route path="/billing" element={<PermissionGuard perm="canBill"><Billing/></PermissionGuard>}/>
           <Route path="/subscription" element={<PermissionGuard perm="canViewSubscription"><Subscription/></PermissionGuard>}/>
           <Route path="/inventory" element={<PermissionGuard perm="canViewInventory"><Inventory/></PermissionGuard>}/>
+          <Route path="/smart-inventory" element={<PermissionGuard adminOnly={true}><SmartInventory/></PermissionGuard>}/>
           <Route path="/barcodes" element={<PermissionGuard perm="canViewInventory"><BarcodeManager/></PermissionGuard>}/>
           <Route path="/stock-movements" element={<PermissionGuard perm="canViewInventory"><StockMovements/></PermissionGuard>}/>
           <Route path="/customers" element={<PermissionGuard perm="canViewCustomers"><Customers/></PermissionGuard>}/>

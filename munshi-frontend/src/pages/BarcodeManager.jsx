@@ -3,6 +3,8 @@ import { Search, Printer, Download, RefreshCw, QrCode, Barcode, X, Check, Chevro
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
+import { priceWithGst } from '../utils/gst';
+import { readStockMeta } from '../utils/stockMeta';
 import BarcodeScanner from '../components/BarcodeScanner';
 
 const EAN13Barcode = ({ value, width = 200, height = 80, showText = true }) => {
@@ -133,9 +135,9 @@ const BarcodeLabel = ({ product, barcodeType = 'EAN13', copies = 1, firmName = '
           </div>
           <div className="flex justify-between w-full mt-0.5">
             <span className="text-[8px] text-gray-500">SKU: {product.sku || '—'}</span>
-            <span className="text-[10px] font-black text-gray-900">₹{Number(product.price).toFixed(2)}</span>
+            <span className="text-[10px] font-black text-gray-900">₹{(readStockMeta(product).mrp || priceWithGst(product.basePrice, product.gstRate)).toFixed(2)}</span>
           </div>
-          <p className="text-[7px] text-gray-400">MRP incl. {product.gstRate}% GST</p>
+          <p className="text-[7px] text-gray-500">{readStockMeta(product).mrp ? 'MRP incl. of all taxes' : `Price incl. ${product.gstRate}% GST`}{readStockMeta(product).expiry ? ` · Exp ${readStockMeta(product).expiry.split('-').reverse().join('/')}` : ''}</p>
         </div>
       ))}
     </>

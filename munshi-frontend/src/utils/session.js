@@ -24,6 +24,14 @@ export const clearSession = () => {
   announce();
 };
 
+/**
+ * Shop address for printed bills. The backend profile has no address field yet,
+ * so it is kept on this device per login.
+ */
+const addressKey = () => `munshi_shop_address_${getUser().id || ''}`;
+export const getShopAddress = () => { try { return localStorage.getItem(addressKey()) || ''; } catch { return ''; } };
+export const setShopAddress = (v) => { try { localStorage.setItem(addressKey(), v.trim()); return true; } catch { return false; } };
+
 /** Landing page for a user, including the first-login setup screens. */
 export const homePath = (user = getUser()) => {
   switch (user?.role) {
