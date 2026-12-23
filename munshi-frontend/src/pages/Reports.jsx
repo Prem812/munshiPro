@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { BarChart, Download, AlertTriangle, FileText, Calendar } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { localMonth } from '../utils/date';
+import { toList } from '../utils/list';
 import * as XLSX from 'xlsx';
 
 const Reports = () => {
@@ -10,13 +12,13 @@ const Reports = () => {
   const [isLoading, setIsLoading] = useState(true);
   
   // Naya State: Current month default set rahega (e.g. "2023-10")
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState(localMonth());
 
   useEffect(() => {
     Promise.all([api.get('/invoices'), api.get('/products')])
       .then(([invRes, prodRes]) => {
-        setInvoices(invRes.data);
-        setProducts(prodRes.data);
+        setInvoices(toList(invRes.data, 'invoices'));
+        setProducts(toList(prodRes.data, 'products'));
       })
       .catch(() => toast.error("Failed to load data"))
       .finally(() => setIsLoading(false));

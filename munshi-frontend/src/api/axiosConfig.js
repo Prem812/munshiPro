@@ -3,9 +3,11 @@
 // so Dashboard, Customers, Inventory auto-refresh without any manual wiring
 import axios from 'axios';
 import { emit, EVENTS } from './dataEvents';
+import { API_BASE_URL } from '../config';
+import { clearSession } from '../utils/session';
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000',
+  baseURL: API_BASE_URL,
 });
 
 // ── Request: Attach JWT token ─────────────────────────────────────────────────
@@ -58,15 +60,15 @@ api.interceptors.response.use(
   (error) => {
     // Offline detection
     if (!error.response) {
-      return Promise.reject({ isOffline: true, config: error.config });
+      error.isOffline = true;
+      return Promise.reject(error);
     }
 
     // 401 = token expired → logout
     if (error.response?.status === 401) {
       const isLoginPage = window.location.hash === '#/' || window.location.hash === '';
       if (!isLoginPage) {
-        localStorage.removeItem('munshi_token');
-        localStorage.removeItem('munshi_user');
+        clearSession();
         window.location.hash = '/';
       }
     }

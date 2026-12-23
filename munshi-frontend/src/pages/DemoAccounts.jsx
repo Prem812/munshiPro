@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Clock, X, CheckCircle, AlertTriangle, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api   from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const fmtDate = d => d
   ? new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' })
@@ -16,7 +17,7 @@ export default function DemoAccounts() {
 
   const { data: demos = [], isLoading, refetch } = useQuery({
     queryKey: ['demo-accounts'],
-    queryFn:  () => api.get('/users/demo-accounts').then(r => r.data),
+    queryFn:  () => api.get('/users/demo-accounts').then(r => toList(r.data)),
     staleTime: 1000 * 60 * 2,
   });
 

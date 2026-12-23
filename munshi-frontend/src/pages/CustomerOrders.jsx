@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Package, Clock, CheckCircle, XCircle, ChevronRight } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import toast from 'react-hot-toast';
 
 const CustomerOrders = () => {
@@ -16,7 +17,7 @@ const CustomerOrders = () => {
   const fetchOrders = async () => {
     try {
       const res = await api.get('/customer-orders/my-orders');
-      setOrders(res.data);
+      setOrders(toList(res.data, 'orders'));
     } catch (err) {
       console.error("Orders load error");
     } finally {

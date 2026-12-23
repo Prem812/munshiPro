@@ -8,6 +8,7 @@ import {
   ShoppingCart, PackagePlus, ListTodo,
 } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import toast from 'react-hot-toast';
 
 // ─── Type config ──────────────────────────────────────────────────────────────
@@ -673,7 +674,7 @@ export default function StockMovements() {
     setLoading(true);
     try {
       const [pR,lR,sR] = await Promise.all([api.get('/products'),api.get('/locations'),api.get('/products/movement-summary')]);
-      setProducts(pR.data||[]); setLocations(lR.data||[]); setSummary(sR.data);
+      setProducts(toList(pR.data,'products')); setLocations(toList(lR.data,'locations')); setSummary(sR.data);
     } catch { toast.error('Failed to load data'); } finally { setLoading(false); }
   },[]);
 
@@ -692,27 +693,27 @@ export default function StockMovements() {
     } catch { toast.error('Failed to load movements'); } finally { setMovLoading(false); }
   },[filters]);
 
-  const fetchLowStock  = useCallback(async()=>{ try { const r=await api.get('/products/low-stock'); setLowStock(r.data||[]); } catch {} },[]);
+  const fetchLowStock  = useCallback(async()=>{ try { const r=await api.get('/products/low-stock'); setLowStock(toList(r.data,'products')); } catch {} },[]);
   const fetchValuation = useCallback(async()=>{ try { const r=await api.get('/products/valuation'); setValuation(r.data); } catch {} },[]);
   const fetchOrders    = useCallback(async()=>{
     try {
       const [oR,sR]=await Promise.all([api.get('/order-list'),api.get('/purchases/suppliers')]);
-      setOrders(oR.data||[]); setSuppliers(sR.data||[]);
+      setOrders(toList(oR.data,'orders')); setSuppliers(toList(sR.data,'suppliers'));
     } catch {}
   },[]);
-  const fetchHistory   = useCallback(async()=>{ try { const r=await api.get('/order-list/history'); setHistory(r.data||[]); } catch {} },[]);
+  const fetchHistory   = useCallback(async()=>{ try { const r=await api.get('/order-list/history'); setHistory(toList(r.data,'orders')); } catch {} },[]);
   const fetchPurchases = useCallback(async()=>{
     try {
       const [purR,supR,pendR]=await Promise.all([api.get('/purchases'),api.get('/purchases/suppliers'),api.get('/order-list/pending-inwards')]);
-      setPurchases(purR.data||[]); setSuppliers(supR.data||[]);
-      const grouped = (pendR.data||[]).reduce((acc,item)=>{ const k=item.batchId||'Unbatched'; if(!acc[k])acc[k]=[]; acc[k].push(item); return acc; },{});
+      setPurchases(toList(purR.data,'purchases')); setSuppliers(toList(supR.data,'suppliers'));
+      const grouped = toList(pendR.data,'items').reduce((acc,item)=>{ const k=item.batchId||'Unbatched'; if(!acc[k])acc[k]=[]; acc[k].push(item); return acc; },{});
       setPending(grouped);
     } catch {}
   },[]);
 
   useEffect(()=>{ fetchBase(); fetchLowStock(); },[fetchBase,fetchLowStock]);
   useEffect(()=>{ fetchMovements(1); setMovPage(1); },[filters]);
-  useEffect(()=>{ if(tab==='valuation') fetchValuation(); if(tab==='orders'){ fetchOrders(); if(orderTab==='HISTORY')fetchHistory(); } if(tab==='purchases') fetchPurchases(); },[tab]);
+  useEffect(()=>{ if(tab==='valuation') fetchValuation(); if(tab==='orders'){ fetchOrders(); if(orderTab==='HISTORY')fetchHistory(); } if(tab==='purchases') fetchPurchases(); },[tab,orderTab]);
 
   const refresh = ()=>{
     fetchBase(); fetchLowStock(); fetchMovements(movPage);

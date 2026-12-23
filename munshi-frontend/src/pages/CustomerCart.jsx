@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const CustomerCart = () => {
   const [products, setProducts]                   = useState([]);
@@ -40,9 +41,10 @@ const CustomerCart = () => {
   const fetchLinkedAdmins = async () => {
     try {
       const res = await api.get('/customers/my-stores');
-      setLinkedAdmins(res.data);
-      if (res.data.length > 0 && !selectedAdminId) {
-        setSelectedAdminId(res.data[0].adminId);
+      const stores = toList(res.data, 'stores');
+      setLinkedAdmins(stores);
+      if (stores.length > 0 && !selectedAdminId) {
+        setSelectedAdminId(stores[0].adminId);
       }
     } catch {
       try {
@@ -56,7 +58,7 @@ const CustomerCart = () => {
     if (!selectedAdminId) return;
     try {
       const res = await api.get(`/products/public?adminId=${selectedAdminId}`);
-      setProducts(res.data);
+      setProducts(toList(res.data, 'products'));
     } catch {
       toast.error("Products load nahi ho paye.");
     }
@@ -130,8 +132,12 @@ const CustomerCart = () => {
     if (!couponCode.trim()) return;
     setCouponLoading(true);
     try {
-      const res = await api.post('/coupons/validate', { code: couponCode.trim(), amount: cartTotals.total });
-      setAppliedCoupon(res.data);
+      const res = await api.post('/coupons/validate', {
+        code:        couponCode.trim().toUpperCase(),
+        orderAmount: cartTotals.total,
+        amount:      cartTotals.total,
+      });
+      setAppliedCoupon({ ...res.data, code: res.data.code || couponCode.trim().toUpperCase() });
       toast.success(`Coupon applied!`);
     } catch (err) {
       toast.error(err.response?.data?.message || "Invalid coupon");
@@ -191,7 +197,7 @@ const CustomerCart = () => {
   };
 
   const filtered = products.filter(p =>
-    p.name.toLowerCase().includes(searchTerm.toLowerCase())
+    (p.name || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (

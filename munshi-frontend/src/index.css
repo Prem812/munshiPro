@@ -4,6 +4,14 @@
 /* This is REQUIRED in v4 — darkMode:'class' in tailwind.config.js is ignored  */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ─── Dark mode defaults ──────────────────────────────────────────────────── */
+/* Text and form fields without their own colour stay readable in dark mode.
+   Panels that are white on purpose (printed bills, labels) keep dark text.    */
+@layer base {
+  .dark main { color: #e2e8f0; }
+  .dark main .bg-white:not([class*="dark:bg-"]) { color: #1e293b; }
+}
+
 /* ─── Custom scrollbar ────────────────────────────────────────────────────── */
 .custom-scrollbar::-webkit-scrollbar       { width: 4px; }
 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Truck, Plus, Save, Search, X, Trash2, Edit2, Box, Eye, CreditCard, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const Purchases = () => {
   const [purchases, setPurchases] = useState([]);
@@ -34,11 +35,11 @@ const Purchases = () => {
         api.get('/products'),
         api.get('/order-list/pending-inwards') 
       ]);
-      setPurchases(purRes.data); 
-      setSuppliers(supRes.data); 
-      setProducts(prodRes.data);
+      setPurchases(toList(purRes.data, 'purchases')); 
+      setSuppliers(toList(supRes.data, 'suppliers')); 
+      setProducts(toList(prodRes.data, 'products'));
 
-      const grouped = pendingRes.data.reduce((acc, item) => {
+      const grouped = toList(pendingRes.data, 'items').reduce((acc, item) => {
         const key = item.batchId || 'Unbatched';
         if (!acc[key]) acc[key] = [];
         acc[key].push(item);

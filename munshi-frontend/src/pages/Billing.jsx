@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Search, ShoppingCart, User, Receipt, Plus, Minus, Trash2, Tag, FileText, RefreshCcw, Eye, ChevronDown, X, Wallet, Bell, Printer, PauseCircle, PlayCircle, BookOpen, PowerOff, MapPin, ScanLine, Zap, Camera, Package, Crown, CheckCircle2, Scale } from 'lucide-react'; 
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { enqueue } from '../api/offlineStore';
+import { toList } from '../utils/list';
 import * as XLSX from 'xlsx';
 import BarcodeScanner from '../components/BarcodeScanner';
 
@@ -332,6 +334,7 @@ const Billing = () => {
   const startRazorpayForNewBill = async () => {
     if (cart.length === 0)                  return toast.error('Cart is empty!');
     if (customer.mobile.length !== 10)      return toast.error('Enter 10-digit mobile number!');
+    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
     if (!customer.name)                     return toast.error('Customer name is required!');
     if (customerType === 'B2B' && !customer.gstin) return toast.error('GSTIN required for B2B!');
 
@@ -387,7 +390,7 @@ const Billing = () => {
               customerGstin:    customerType === 'B2B' ? customer.gstin    : undefined,
               customerState:    customer.state,
               items:            cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate })),
-              discount:         appliedDiscount.amount,
+              discount:         discountAmount,
               paidAmount:       grandTotal,       
               paymentMode:      'RAZORPAY',
               referenceNo:      response.razorpay_payment_id, 
@@ -441,7 +444,7 @@ const Billing = () => {
   const fetchProducts = async () => {
     try {
       const response = await api.get('/products?limit=500');
-      const productList = Array.isArray(response.data) ? response.data : (response.data?.data || []);
+      const productList = toList(response.data, 'products');
       setProducts(productList);
       localStorage.setItem('munshi_products_cache', JSON.stringify(productList));
     } catch (error) { 
@@ -455,7 +458,7 @@ const Billing = () => {
   const fetchAllInvoices = async () => {
     try {
       const res = await api.get('/invoices');
-      setAllInvoices(res.data);
+      setAllInvoices(toList(res.data, 'invoices'));
       localStorage.setItem('munshi_invoices_cache', JSON.stringify(res.data));
     } catch (err) { 
       const cachedInvoices = localStorage.getItem('munshi_invoices_cache');
@@ -469,8 +472,8 @@ const Billing = () => {
     try {
       const res = await api.get('/locations/products');
       const locMap = {};
-      res.data.forEach(item => {
-        const validLocs = item.locations.filter(l => l.quantity > 0);
+      toList(res.data, 'products').forEach(item => {
+        const validLocs = (item.locations || []).filter(l => l.quantity > 0);
         if (validLocs.length > 0) {
           locMap[item.productId] = validLocs;
         }
@@ -512,7 +515,7 @@ const Billing = () => {
 
     if (existing) {
       if (existing.qty + defaultQty > product.stock) return toast.error('Max stock reached!');
-      setCart(cart.map(item => item.productId === product.id ? { ...item, qty: item.qty + defaultQty } : item));
+      setCart(cart.map(item => item.productId === product.id ? { ...item, qty: roundQty(item.qty + defaultQty), qtyText: undefined } : item));
     } else {
       setCart([...cart, { productId: product.id, name: product.name, rate: product.basePrice, gstRate: product.gstRate, hsnCode: product.hsnCode, qty: defaultQty, stock: product.stock }]);
     }
@@ -561,19 +564,34 @@ const Billing = () => {
     }
   };
 
-  const updateQty = (id, deltaOrNewValue) => {
+  // Weights are added up in decimals: 0.1 + 0.2 must stay 0.3
+  const roundQty = (n) => Math.round(n * 1000) / 1000;
+
+  // +/- buttons
+  const changeQty = (id, delta) => {
     setCart(cart.map(item => {
-      if (item.productId === id) {
-        const newQty = typeof deltaOrNewValue === 'number' 
-            ? (deltaOrNewValue < 5 ? item.qty + deltaOrNewValue : deltaOrNewValue) 
-            : Number(deltaOrNewValue);
-            
-        if (newQty > item.stock) { toast.error('Max stock reached!'); return item; }
-        if (newQty < 0.001) return item; 
-        return { ...item, qty: newQty };
-      }
-      return item;
+      if (item.productId !== id) return item;
+      const newQty = roundQty(item.qty + delta);
+      if (newQty > item.stock) { toast.error('Max stock reached!'); return item; }
+      if (newQty < 0.001) return item;
+      return { ...item, qty: newQty, qtyText: undefined };
     }));
+  };
+
+  // Typing in the box: keep the text as typed (may be empty or "0." for a moment)
+  const typeQty = (id, text) => {
+    setCart(cart.map(item => {
+      if (item.productId !== id) return item;
+      const newQty = roundQty(Number(text) || 0);
+      if (newQty > item.stock) { toast.error('Max stock reached!'); return item; }
+      return { ...item, qty: Math.max(0, newQty), qtyText: text };
+    }));
+  };
+
+  // Leaving the box empty or at 0 goes back to 1 (or to the stock left, if less)
+  const settleQty = (id) => {
+    setCart(cart.map(item => item.productId !== id ? item
+      : { ...item, qty: item.qty > 0 ? item.qty : Math.min(1, item.stock), qtyText: undefined }));
   };
 
   const removeFromCart = (id) => setCart(cart.filter(item => item.productId !== id));
@@ -602,6 +620,14 @@ const Billing = () => {
     else { setSuggestedCoupons([]); setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); }
   }, [preDiscountTotal, customerType, customer.id]);
 
+  // A coupon is validated for one bill total; if the cart changes it has to be applied again
+  useEffect(() => {
+    if (appliedDiscount.type === 'COUPON' && appliedDiscount.forTotal !== preDiscountTotal && preDiscountTotal > 0) {
+      setAppliedDiscount({ type: 'NONE', amount: 0, code: '' });
+      toast('Cart badal gaya, coupon dobara apply karein.', { icon: '🏷️' });
+    }
+  }, [preDiscountTotal, appliedDiscount]);
+
   useEffect(() => {
     if (appliedDiscount.type === 'MANUAL' && manualDiscountType === 'PERCENT') {
       const newAmt = (preDiscountTotal * Number(manualDiscountInput)) / 100;
@@ -612,14 +638,14 @@ const Billing = () => {
   const fetchSuggestedCoupons = async (amount) => {
     try {
      const res = await api.get(`/coupons/suggest?amount=${amount}&customerType=${customerType}&customerState=${customer.state}&customerId=${customer.id || ''}`);
-      setSuggestedCoupons(res.data);
+      setSuggestedCoupons(toList(res.data, 'coupons'));
     } catch (error) { }
   };
 
   const handleApplyCoupon = async (codeToApply) => {
     try {
       const res = await api.post('/coupons/validate', { code: codeToApply, orderAmount: preDiscountTotal, customerType: customerType, customerState: customer.state, customerId: customer.id });
-      setAppliedDiscount({ type: 'COUPON', amount: res.data.discountAmount, code: codeToApply });
+      setAppliedDiscount({ type: 'COUPON', amount: Number(res.data.discountAmount) || 0, code: codeToApply, forTotal: preDiscountTotal });
       setManualDiscountInput('');
       toast.success(res.data.message);
     } catch (error) {
@@ -642,7 +668,9 @@ const Billing = () => {
     setCouponCode('');
   };
 
-  const grandTotal = preDiscountTotal - appliedDiscount.amount;
+  // Items removed after a flat discount must not push the bill below zero
+  const discountAmount = Math.min(Number(appliedDiscount.amount) || 0, preDiscountTotal);
+  const grandTotal = preDiscountTotal - discountAmount;
   const actualPaid = isFullPayment ? grandTotal : (paidAmount === '' ? 0 : Number(paidAmount));
   const dueAmount = grandTotal - actualPaid;
 
@@ -695,6 +723,7 @@ const Billing = () => {
   const handleGenerateBill = async () => {
     if (cart.length === 0) return toast.error('Cart is empty!');
     if (customer.mobile.length !== 10) return toast.error('Enter 10-digit mobile number!');
+    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
     if (!customer.name) return toast.error('Customer name is required!');
     if (customerType === 'B2B' && !customer.gstin) return toast.error('GSTIN is required for B2B!');
 
@@ -706,7 +735,7 @@ const Billing = () => {
       customerGstin: customerType === 'B2B' ? customer.gstin : undefined,
       customerState: customer.state, 
       items: cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate })),
-      discount: appliedDiscount.amount, paidAmount: actualPaid, paymentMode, referenceNo
+      discount: discountAmount, paidAmount: actualPaid, paymentMode, referenceNo
     };
 
     const simulatedInvoice = {
@@ -730,7 +759,7 @@ const Billing = () => {
       totalCgst: cgst,
       totalSgst: sgst,
       totalIgst: igst,
-      discount: appliedDiscount.amount,
+      discount: discountAmount,
       grandTotal: grandTotal,
       paidAmount: actualPaid,
       dueAmount: dueAmount,
@@ -773,10 +802,12 @@ const Billing = () => {
         setShowUpgradeModal(true);
       } 
       else if (error.isOffline) {
-        const pendingSync = JSON.parse(localStorage.getItem('pending_sync') || '[]');
-        pendingSync.push({ payload, id: Date.now(), date: new Date().toISOString(), customerName: customer.name });
-        localStorage.setItem('pending_sync', JSON.stringify(pendingSync));
-        
+        // SyncManager sends this queue as soon as the internet is back
+        if (!enqueue('INVOICE', payload, '/invoices', customer.name)) {
+          toast.error('Bill save nahi ho paya: browser storage full hai. Cart waisa hi rakha hai.');
+          return;
+        }
+
         toast.success('Offline Mode: Bill locally save ho gaya! 💾');
         
         deductStockLocally(); 
@@ -934,7 +965,7 @@ const Billing = () => {
 
   return (
     <>
-    <div className="max-w-[1600px] mx-auto h-[calc(100vh-5rem)] flex flex-col gap-3 relative">
+    <div className="max-w-[1600px] mx-auto xl:h-[calc(100vh-5rem)] flex flex-col gap-3 relative">
       <style>
         {`
           @media print {
@@ -952,7 +983,7 @@ const Billing = () => {
           }
         `}
       </style>
-      <div className="flex justify-between items-center bg-white dark:bg-slate-900 p-3 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 flex-shrink-0">
+      <div className="flex flex-wrap gap-2 justify-between items-center bg-white dark:bg-slate-900 p-3 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 flex-shrink-0">
         <div className="flex items-center gap-4">
           <h1 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
             <Receipt className="text-blue-600 dark:text-blue-400" /> POS Billing
@@ -1037,7 +1068,7 @@ const Billing = () => {
         </div>
       </div>
 
-      <div className="flex flex-col xl:flex-row gap-3 flex-1 min-h-0 overflow-hidden">
+      <div className="flex flex-col xl:flex-row gap-3 flex-1 min-h-0 xl:overflow-hidden">
         {/* COL 1 — CUSTOMER */}
         <div className="w-full xl:w-64 xl:flex-shrink-0 bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden">
           <div className="px-3 py-2.5 bg-gradient-to-r from-blue-600 to-blue-500 flex items-center justify-between flex-shrink-0">
@@ -1069,7 +1100,7 @@ const Billing = () => {
               {customerType === 'B2B' ? (
                 <><span className="font-black block mb-0.5">B2B (Business)</span>IGST or CGST+SGST based on state. GSTIN required for GST invoice.</>
               ) : (
-                <><span className="font-black block mb-0.5">B2C (Retail)</span>Regular customer bill. GST included in price.</>
+                <><span className="font-black block mb-0.5">B2C (Retail)</span>Regular customer bill. GST is added on top of the item price.</>
               )}
             </div>
             <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[10px] font-bold ${isInterState ? 'bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 text-orange-700 dark:text-orange-400' : 'bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-400'}`}>
@@ -1080,7 +1111,7 @@ const Billing = () => {
         </div>
 
         {/* COL 2 — SEARCH + CART */}
-        <div className="flex-1 min-w-0 flex flex-col gap-3 overflow-hidden">
+        <div className="xl:flex-1 min-w-0 flex flex-col gap-3 xl:overflow-hidden">
           <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 flex-shrink-0">
             <div className="p-3">
               <div className="flex gap-2 items-center">
@@ -1220,9 +1251,9 @@ const Billing = () => {
                               <Trash2 size={13}/>
                             </button>
                             <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm">
-                              <button onClick={() => updateQty(item.productId, -1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-l-lg transition-colors"><Minus size={11}/></button>
-                              <input type="number" value={item.qty} onChange={(e) => updateQty(item.productId, e.target.value)} className="w-12 text-center text-xs font-black text-slate-800 dark:text-slate-100 outline-none border-none hide-arrows bg-transparent" />
-                              <button onClick={() => updateQty(item.productId, 1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-r-lg transition-colors"><Plus size={11}/></button>
+                              <button onClick={() => changeQty(item.productId, -1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-l-lg transition-colors"><Minus size={11}/></button>
+                              <input type="number" min="0" step="any" aria-label={`${item.name} quantity`} value={item.qtyText ?? item.qty} onChange={(e) => typeQty(item.productId, e.target.value)} onBlur={() => settleQty(item.productId)} className="w-12 text-center text-xs font-black text-slate-800 dark:text-slate-100 outline-none border-none hide-arrows bg-transparent" />
+                              <button onClick={() => changeQty(item.productId, 1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-r-lg transition-colors"><Plus size={11}/></button>
                             </div>
                             <span className="font-black text-slate-800 dark:text-slate-100 text-sm">₹{(item.rate * item.qty).toFixed(0)}</span>
                           </div>
@@ -1408,7 +1439,7 @@ const Billing = () => {
                 <button onClick={() => setShowUpgradeModal(false)} className="flex-1 py-3.5 rounded-xl font-bold text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
                   Maybe Later
                 </button>
-                <button onClick={() => window.location.href = '/#/settings'} className="flex-1 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white py-3.5 rounded-xl font-black shadow-lg shadow-amber-200 dark:shadow-none transition-all flex items-center justify-center gap-2">
+                <button onClick={() => window.location.hash = '/settings'} className="flex-1 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white py-3.5 rounded-xl font-black shadow-lg shadow-amber-200 dark:shadow-none transition-all flex items-center justify-center gap-2">
                   <Crown size={18} /> Upgrade Now
                 </button>
               </div>

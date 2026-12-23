@@ -17,29 +17,22 @@ export default function BarcodeScanner({ onScan, onClose, title = 'Scan Barcode'
   const [torchOn,      setTorchOn]      = useState(false);
   const [flashGreen,   setFlashGreen]   = useState(false);
   const [ReaderRef,    setReaderRef]    = useState(null);
+  const [attempt,      setAttempt]      = useState(0);        // bumped by "retry"
+
+  // Always call the latest onScan (the cart changes between two scans)
+  const onScanRef = useRef(onScan);
+  useEffect(() => { onScanRef.current = onScan; }, [onScan]);
 
   // ── Step 1: Load package + request camera permission ──────────────────────
   useEffect(() => {
     let cancelled = false;
 
     const init = async () => {
-      // 1. Load @zxing/browser from node_modules
-      let ZXingMod;
-      try {
-        ZXingMod = await getZXing();
-      } catch (err) {
-        if (cancelled) return;
-        setStatus('not-installed');
-        return;
-      }
+      let Reader;
+      try { Reader = (await getZXing())?.BrowserMultiFormatReader; } catch { /* handled below */ }
+      if (cancelled) return;
+      if (!Reader) { setStatus('not-installed'); return; }
 
-      const BrowserMultiFormatReader = ZXingMod?.BrowserMultiFormatReader;
-      if (!BrowserMultiFormatReader) {
-        if (!cancelled) setStatus('not-installed');
-        return;
-      }
-
-      // 2. Request camera permission
       try {
         const s = await navigator.mediaDevices.getUserMedia({ video: true });
         s.getTracks().forEach(t => t.stop());
@@ -57,19 +50,17 @@ export default function BarcodeScanner({ onScan, onClose, title = 'Scan Barcode'
           return;
         }
         if (err.name === 'NotFoundError') { setStatus('no-camera'); return; }
-        // Other errors — still try to list cameras
+        // Other errors: still try to list cameras
       }
 
-      // 3. List cameras
       try {
-        const devices = await BrowserMultiFormatReader.listVideoInputDevices();
+        const devices = await Reader.listVideoInputDevices();
         if (cancelled) return;
         if (!devices?.length) { setStatus('no-camera'); return; }
-
         setCameras(devices);
         const back = devices.find(d => /back|rear|environment/i.test(d.label));
+        setReaderRef(() => Reader);
         setSelectedCam((back || devices[0]).deviceId);
-        setReaderRef(() => BrowserMultiFormatReader);
         setStatus('ready');
       } catch (err) {
         if (!cancelled) { setErrorMsg(err.message); setStatus('error'); }
@@ -78,41 +69,38 @@ export default function BarcodeScanner({ onScan, onClose, title = 'Scan Barcode'
 
     init();
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt]);
 
-  // ── Step 2: Start scanning once camera is picked ───────────────────────────
+  // ── Step 2: Scan with the picked camera ───────────────────────────────────
+  // `status` must stay out of the dependencies: this effect sets it to "scanning",
+  // and re-running on that change cancelled the scan it had just started.
   useEffect(() => {
-    if (status !== 'ready' || !selectedCam || !videoRef.current || !ReaderRef) return;
+    if (!selectedCam || !ReaderRef || !videoRef.current) return;
     let cancelled = false;
+    let flashTimer;
 
     const scan = async () => {
-      // Stop previous session
-      try { await controlsRef.current?.stop(); } catch {}
-      controlsRef.current = null;
-
       try {
         const reader = new ReaderRef(new Map(), {
           delayBetweenScanAttempts: 200,
           delayBetweenScanSuccess: 1000,
         });
-
         setStatus('scanning');
 
-        const controls = await reader.decodeFromVideoDevice(
-          selectedCam,
-          videoRef.current,
-          (result) => {
-            if (cancelled || !result) return;
-            const code = result.getText();
-            setLastScanned(code);
-            setScanCount(c => c + 1);
-            setFlashGreen(true);
-            setTimeout(() => setFlashGreen(false), 600);
-            onScan(code);
-          }
-        );
+        const controls = await reader.decodeFromVideoDevice(selectedCam, videoRef.current, (result) => {
+          if (cancelled || !result) return;
+          const code = result.getText();
+          setLastScanned(code);
+          setScanCount(c => c + 1);
+          setFlashGreen(true);
+          clearTimeout(flashTimer);
+          flashTimer = setTimeout(() => setFlashGreen(false), 600);
+          onScanRef.current(code);
+        });
 
-        if (!cancelled) controlsRef.current = controls;
+        // Closed while the camera was starting: switch it off again
+        if (cancelled) controls.stop();
+        else controlsRef.current = controls;
       } catch (err) {
         if (!cancelled) { setErrorMsg(`Camera failed: ${err.message}`); setStatus('error'); }
       }
@@ -121,18 +109,17 @@ export default function BarcodeScanner({ onScan, onClose, title = 'Scan Barcode'
     scan();
     return () => {
       cancelled = true;
-      try { controlsRef.current?.stop(); } catch {}
+      clearTimeout(flashTimer);
+      try { controlsRef.current?.stop(); } catch { /* already stopped */ }
       controlsRef.current = null;
     };
-  }, [selectedCam, status === 'ready' ? 'go' : 'wait']);
+  }, [selectedCam, ReaderRef]);
 
   const switchCamera = () => {
     if (cameras.length < 2) return;
-    try { controlsRef.current?.stop(); } catch {}
-    controlsRef.current = null;
     const idx = cameras.findIndex(c => c.deviceId === selectedCam);
+    setTorchOn(false);
     setSelectedCam(cameras[(idx + 1) % cameras.length].deviceId);
-    setStatus('ready');
   };
 
   const toggleTorch = async () => {
@@ -151,41 +138,8 @@ export default function BarcodeScanner({ onScan, onClose, title = 'Scan Barcode'
     setCameras([]);
     setSelectedCam('');
     setReaderRef(null);
-    // small delay then re-init
-    setTimeout(() => setStatus('init'), 100);
+    setAttempt(n => n + 1);
   };
-
-  // Re-trigger init when status goes back to init
-  useEffect(() => {
-    if (status !== 'init') return;
-    setStatus('init');
-    // The main init useEffect watches for mount only, so we manually re-run
-    const run = async () => {
-      let ZXingMod;
-      try { ZXingMod = await getZXing(); } catch { setStatus('not-installed'); return; }
-      const R = ZXingMod?.BrowserMultiFormatReader;
-      if (!R) { setStatus('not-installed'); return; }
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({ video: true });
-        s.getTracks().forEach(t => t.stop());
-      } catch (err) {
-        if (err.name === 'NotAllowedError') {
-          setErrorMsg('Camera permission blocked. Allow it in browser settings.');
-          setStatus('error'); return;
-        }
-      }
-      try {
-        const devices = await R.listVideoInputDevices();
-        if (!devices?.length) { setStatus('no-camera'); return; }
-        setCameras(devices);
-        const back = devices.find(d => /back|rear|environment/i.test(d.label));
-        setSelectedCam((back || devices[0]).deviceId);
-        setReaderRef(() => R);
-        setStatus('ready');
-      } catch (err) { setErrorMsg(err.message); setStatus('error'); }
-    };
-    if (status === 'init') run();
-  }, [status]);
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">

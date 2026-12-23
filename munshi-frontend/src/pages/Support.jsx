@@ -6,6 +6,8 @@ import {
   ChevronDown, LifeBuoy, BadgeCheck, HourglassIcon, Lock,
 } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { SOCKET_URL } from '../config';
+import { toList } from '../utils/list';
 import { io } from 'socket.io-client';
 import toast from 'react-hot-toast';
 
@@ -48,7 +50,6 @@ const timeAgo = (date) => {
   return `${Math.floor(s/86400)}d ago`;
 };
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 // ─────────────────────────────────────────────────────────────────────────────
 const Support = () => {
@@ -88,10 +89,15 @@ const Support = () => {
 
   // ── Socket ──
   const socketRef = useRef(null);
+  // Socket handlers are registered once, so they read the open chat through refs
+  const activeTicketRef = useRef(null);
+  const dmTargetRef     = useRef(null);
+  useEffect(() => { activeTicketRef.current = activeTicket; }, [activeTicket]);
+  useEffect(() => { dmTargetRef.current = dmTarget; }, [dmTarget]);
 
   // ─── Init socket ──────────────────────────────────────────────────────────
   useEffect(() => {
-    const socket = io(API_BASE, { query: { userId: myId }, transports: ['websocket'] });
+    const socket = io(SOCKET_URL, { query: { userId: myId }, transports: ['websocket'] });
     socketRef.current = socket;
 
     // Join personal DM room
@@ -99,23 +105,30 @@ const Support = () => {
 
     // New ticket message
     socket.on('newTicketMessage', (msg) => {
-      setMessages(prev => [...prev, msg]);
+      // Only messages of the ticket that is open right now
+      if (msg.ticketId && msg.ticketId !== activeTicketRef.current?.id) return;
+      setMessages(prev => (msg.id && prev.some(m => m.id === msg.id)) ? prev : [...prev, msg]);
     });
 
     // New DM
     socket.on('newDM', (msg) => {
+      const openWith = dmTargetRef.current?.id;
+      const inOpenChat = openWith && (msg.fromId === openWith || msg.toId === openWith);
+      if (!inOpenChat) {
+        if (msg.fromId !== myId) setDmUnread(n => n + 1);
+        return;
+      }
       setDmMessages(prev => {
         // Avoid duplicates (echo back to sender causes double)
         if (prev.some(m => m.id === msg.id)) return prev;
         return [...prev, msg];
       });
-      if (msg.fromId !== myId) setDmUnread(n => n + 1);
     });
 
     // Ticket status changed
     socket.on('ticketStatusChanged', ({ ticketId, newStatus }) => {
       setTickets(prev => prev.map(t => t.id === ticketId ? { ...t, status: newStatus } : t));
-      if (activeTicket?.id === ticketId) setActiveTicket(prev => ({ ...prev, status: newStatus }));
+      if (activeTicketRef.current?.id === ticketId) setActiveTicket(prev => ({ ...prev, status: newStatus }));
     });
 
     return () => socket.disconnect();
@@ -128,7 +141,7 @@ const Support = () => {
     try {
       const endpoint = isEmployee ? '/tickets/my' : isAdmin ? '/tickets' : '/tickets/all';
       const { data } = await api.get(endpoint);
-      setTickets(data);
+      setTickets(toList(data, 'tickets'));
     } catch { toast.error('Could not load tickets'); }
     finally { setLoadingList(false); }
   }, [isEmployee, isAdmin]);
@@ -139,7 +152,7 @@ const Support = () => {
   useEffect(() => {
     if (!isAdmin) return;
     api.get('/tickets/dm/my-employees/list')
-      .then(r => setEmployees(r.data))
+      .then(r => setEmployees(toList(r.data, 'employees')))
       .catch(() => {});
   }, [isAdmin]);
 
@@ -160,7 +173,7 @@ const Support = () => {
     socketRef.current?.emit('joinTicket', ticket.id);
     try {
       const { data } = await api.get(`/tickets/${ticket.id}/messages`);
-      setMessages(data);
+      setMessages(toList(data, 'messages'));
       // Update local list to reflect seen status
       await fetchTickets();
     } catch {}
@@ -220,7 +233,7 @@ const Support = () => {
     setDmUnread(0);
     try {
       const { data } = await api.get(`/tickets/dm/${target.id}`);
-      setDmMessages(data);
+      setDmMessages(toList(data, 'messages'));
       socketRef.current?.emit('joinDM', myId);
     } catch {}
   };
@@ -234,7 +247,7 @@ const Support = () => {
         // Get basic info about admin
         const msgs = await api.get(`/tickets/dm/${adminId}`);
         setDmTarget({ id: adminId, name: 'Admin', role: 'ADMIN' });
-        setDmMessages(msgs.data);
+        setDmMessages(toList(msgs.data, 'messages'));
         socketRef.current?.emit('joinDM', myId);
       })
       .catch(() => toast.error('Could not connect to admin'));

@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { localDate } from '../utils/date';
+import { toList } from '../utils/list';
 
 const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
@@ -49,7 +51,7 @@ const ManageShops = () => {
     setIsLoading(true);
     try {
       const res = await api.get('/users/admins');
-      setShops(res.data);
+      setShops(toList(res.data, 'admins'));
     } catch { toast.error('Failed to load shops'); }
     finally { setIsLoading(false); }
   };
@@ -68,7 +70,7 @@ const ManageShops = () => {
     if (rechargeData.method === 'QUICK') {
       const d = new Date();
       d.setDate(d.getDate() + (rechargeData.planType === 'MONTHLY' ? 30 : 365));
-      finalDate = d.toISOString().split('T')[0];
+      finalDate = localDate(d);
     }
     try {
       await api.put(`/users/admin/${selectedShop.id}/subscription`, { expiryDate: finalDate, planType: rechargeData.planType });
@@ -106,13 +108,18 @@ const ManageShops = () => {
       toast.success('OTP sent via WhatsApp & Email!');
       setStopStep('verify');
     } catch {
-      toast(`Dev mode — OTP: ${otp}`, { icon: '🔑', duration: 10000 });
-      setStopStep('verify');
+      if (import.meta.env.DEV) {
+        toast(`Dev mode — OTP: ${otp}`, { icon: '🔑', duration: 10000 });
+        setStopStep('verify');
+      } else {
+        setSessionOtp('');
+        toast.error('OTP nahi bheja ja saka. Thodi der baad try karein.');
+      }
     } finally { setOtpSending(false); }
   };
 
   const handleVerifyOtp = async () => {
-    if (otpValue.trim() !== sessionOtp) {
+    if (!sessionOtp || otpValue.trim() !== sessionOtp) {
       setOtpError('Wrong OTP. Please try again.');
       setOtpValue('');
       return;
@@ -196,8 +203,9 @@ const ManageShops = () => {
                   <p className="text-slate-400 dark:text-slate-500 font-bold text-sm transition-colors">No shops yet. Create your first admin!</p>
                 </td></tr>
               ) : shops.map(shop => {
-                const expiry    = new Date(shop.subscriptionExpiresAt);
-                const isExpired = new Date() > expiry;
+                const hasExpiry = !!shop.subscriptionExpiresAt;
+                const expiry    = hasExpiry ? new Date(shop.subscriptionExpiresAt) : new Date();
+                const isExpired = hasExpiry && new Date() > expiry;
                 const daysLeft  = Math.ceil((expiry - new Date()) / 86400000);
                 return (
                   <tr key={shop.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors ${!shop.isSubscriptionActive ? 'bg-red-50/20 dark:bg-red-900/10' : ''}`}>
@@ -214,10 +222,10 @@ const ManageShops = () => {
                     </td>
                     <td className="p-4">
                       <p className={`font-bold text-sm flex items-center gap-1 transition-colors ${isExpired ? 'text-red-500 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        <Calendar size={13}/> {expiry.toLocaleDateString('en-IN')}
+                        <Calendar size={13}/> {hasExpiry ? expiry.toLocaleDateString('en-IN') : '—'}
                       </p>
                       <p className={`text-[10px] font-bold mt-0.5 transition-colors ${isExpired ? 'text-red-400 dark:text-red-500' : daysLeft <= 7 ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'}`}>
-                        {isExpired ? 'EXPIRED' : `${daysLeft}d left`}
+                        {!hasExpiry ? 'No expiry set' : isExpired ? 'EXPIRED' : `${daysLeft}d left`}
                       </p>
                     </td>
                     <td className="p-4">

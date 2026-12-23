@@ -1,20 +1,8 @@
-# Dependencies
 node_modules/
-
-# Production build
 dist/
 dist_electron/
-build/
-
-# Env files (only the example is committed)
 .env
 .env.*
 !.env.example
-
-# Logs
 *.log
-
-# Editor / OS
-.vscode/
-.idea/
 .DS_Store

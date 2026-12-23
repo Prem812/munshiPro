@@ -1,11 +1,19 @@
 import React                                from 'react'
 import ReactDOM                             from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Toaster }                          from 'react-hot-toast'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import toast, { Toaster }                   from 'react-hot-toast'
 import App                                  from './App.jsx'
 import './index.css'
 
 const queryClient = new QueryClient({
+  // Several forms (stores, transfers, CRM) had no onError: a failed save looked like nothing happened
+  mutationCache: new MutationCache({
+    onError: (err, _vars, _ctx, mutation) => {
+      if (mutation.options.onError) return
+      const m = err?.response?.data?.message
+      toast.error((Array.isArray(m) ? m.join(', ') : m) || (err?.isOffline ? 'Internet ya server connection nahi hai' : 'Save nahi ho paya'))
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime:            1000 * 60 * 5,
@@ -15,9 +23,9 @@ const queryClient = new QueryClient({
     },
   },
 })
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if ('serviceWorker' in navigator && import.meta.env.PROD && window.location.protocol.startsWith('http')) {
   import('workbox-window').then(({ Workbox }) => {
-    const wb = new Workbox('/sw.js')
+    const wb = new Workbox('./sw.js')
     wb.addEventListener('waiting', () => {
       wb.addEventListener('controlling', () => window.location.reload())
       wb.messageSkipWaiting()

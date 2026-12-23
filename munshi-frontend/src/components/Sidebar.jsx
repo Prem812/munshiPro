@@ -8,6 +8,7 @@ import {
   Bell, X, Moon, Sun, Lock, Zap, AlertTriangle, BookMarked,
 } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { clearSession } from '../utils/session';
 import { useDarkMode }    from '../hooks/useDarkMode';
 import { useEntitlement } from '../hooks/useEntitlement';
 
@@ -42,7 +43,7 @@ const ALL_MENU_ITEMS = [
   { name: 'Purchases (Inward)', icon: <Truck size={20}/>,          path: '/purchases',        permKey: 'canManagePurchases', adminOnly: false, feature: null              },
   { name: 'Expense Tracker',    icon: <WalletCards size={20}/>,    path: '/expenses',         permKey: 'canManageExpenses',  adminOnly: false, feature: null              },
   { name: 'Auto Order List',    icon: <ShoppingCart size={20}/>,   path: '/order-list',       permKey: null,                 adminOnly: true,  feature: null              },
-  { name: 'Reports (CA)',       icon: <BarChart size={20}/>,       path: '/reports',          permKey: 'canViewReports',     adminOnly: false, feature: 'canUseAdvancedReports' },
+  { name: 'Reports (CA)',       icon: <BarChart size={20}/>,       path: '/reports',          permKey: 'canViewReports',     adminOnly: true , feature: 'canUseAdvancedReports' },
   { name: 'GST Returns',        icon: <FileText size={20}/>,       path: '/gst-return',       permKey: null,                 adminOnly: true,  feature: null              },
   { name: 'E-Invoice & EWB',    icon: <FileText size={20}/>,       path: '/e-invoice',        permKey: null,                 adminOnly: true,  feature: 'canUseEInvoice'  },
   { name: 'Tally Export',       icon: <FileText size={20}/>,       path: '/tally-export',     permKey: null,                 adminOnly: true,  feature: 'canUseTally'     },
@@ -110,8 +111,7 @@ const Sidebar = () => {
 
   const handleLogout = async () => {
     try { await api.post('/auth/logout'); } catch {}
-    localStorage.removeItem('munshi_token');
-    localStorage.removeItem('munshi_user');
+    clearSession();
     navigate('/');
   };
 

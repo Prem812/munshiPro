@@ -9,10 +9,11 @@ async function createWindow() {
     width: 1200,
     height: 800,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      // Pages load remote scripts (Razorpay, QR), so they must not get Node access
+      nodeIntegration: false,
+      contextIsolation: true,
     },
-    icon: path.join(__dirname, 'public', 'logo.png')
+    icon: path.join(__dirname, 'dist', 'icon-512.png')
   });
 
   win.loadURL(

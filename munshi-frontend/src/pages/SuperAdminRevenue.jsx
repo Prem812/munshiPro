@@ -18,17 +18,17 @@ const PLAN_COLORS = {
 
 function StatCard({ icon: Icon, label, value, sub, color = 'blue' }) {
   const colorMap = {
-    blue:   'bg-blue-50 text-blue-600 border-blue-100',
-    green:  'bg-green-50 text-green-600 border-green-100',
-    purple: 'bg-violet-50 text-violet-600 border-violet-100',
-    amber:  'bg-amber-50 text-amber-600 border-amber-100',
-    red:    'bg-red-50 text-red-600 border-red-100',
-    slate:  'bg-slate-50 text-slate-600 border-slate-100',
-    teal:   'bg-teal-50 text-teal-600 border-teal-100',
+    blue:   'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-800',
+    green:  'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 border-green-100 dark:border-green-800',
+    purple: 'bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400 border-violet-100 dark:border-violet-800',
+    amber:  'bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 border-amber-100 dark:border-amber-800',
+    red:    'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 border-red-100 dark:border-red-800',
+    slate:  'bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 border-slate-100 dark:border-slate-700',
+    teal:   'bg-teal-50 dark:bg-teal-900/20 text-teal-600 dark:text-teal-400 border-teal-100 dark:border-teal-800',
   };
   const iconBg = {
-    blue: 'bg-blue-100', green: 'bg-green-100', purple: 'bg-violet-100',
-    amber: 'bg-amber-100', red: 'bg-red-100', slate: 'bg-slate-100', teal: 'bg-teal-100',
+    blue: 'bg-blue-100 dark:bg-blue-900/30', green: 'bg-green-100 dark:bg-green-900/30', purple: 'bg-violet-100 dark:bg-violet-900/30',
+    amber: 'bg-amber-100 dark:bg-amber-900/30', red: 'bg-red-100 dark:bg-red-900/30', slate: 'bg-slate-100 dark:bg-slate-800', teal: 'bg-teal-100 dark:bg-teal-900/30',
   };
   return (
     <div className={`${colorMap[color]} border rounded-2xl p-4`}>
@@ -79,8 +79,8 @@ function RevenueOverview({ stats }) {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5">
-          <h3 className="font-black text-slate-800 mb-4 flex items-center gap-2">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
+          <h3 className="font-black text-slate-800 dark:text-slate-100 mb-4 flex items-center gap-2">
             <PieChart size={16} className="text-blue-500"/> Plan distribution
           </h3>
           {s.planDistribution && Object.keys(s.planDistribution).length > 0 ? (
@@ -91,10 +91,10 @@ function RevenueOverview({ stats }) {
                   <div key={plan} className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full" style={{ background: PLAN_COLORS[plan] || '#64748b' }}/>
-                      <span className="text-sm font-bold text-slate-700">{plan}</span>
+                      <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{plan}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-black text-slate-800">{count}</span>
+                      <span className="text-sm font-black text-slate-800 dark:text-slate-100">{count}</span>
                       <span className="text-xs text-slate-400">({s.totalAdmins ? Math.round(count/s.totalAdmins*100) : 0}%)</span>
                     </div>
                   </div>
@@ -104,19 +104,19 @@ function RevenueOverview({ stats }) {
           ) : <p className="text-slate-400 text-sm py-4 text-center">Koi data nahi</p>}
         </div>
 
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5">
+        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-black text-slate-800 flex items-center gap-2">
+            <h3 className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
               {view === 'expiring' ? <AlertTriangle size={16} className="text-amber-500"/> : <TrendingUp size={16} className="text-blue-500"/>}
               {view === 'expiring' ? 'Expiring soon (7 days)' : 'Recent signups'}
             </h3>
-            <div className="flex gap-1 bg-slate-100 rounded-lg p-0.5">
+            <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5">
               <button onClick={() => setView('overview')}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${view==='overview'?'bg-white text-slate-800 shadow-sm':'text-slate-500'}`}>
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${view==='overview'?'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-sm':'text-slate-500 dark:text-slate-400'}`}>
                 Recent
               </button>
               <button onClick={() => setView('expiring')}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${view==='expiring'?'bg-white text-slate-800 shadow-sm':'text-slate-500'}`}>
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${view==='expiring'?'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-sm':'text-slate-500 dark:text-slate-400'}`}>
                 Expiring
               </button>
             </div>
@@ -132,13 +132,13 @@ function RevenueOverview({ stats }) {
                   : null;
                 return (
                   <div key={admin.id}
-                    className="flex items-center justify-between py-2.5 px-3 rounded-xl hover:bg-slate-50 transition-colors border border-transparent hover:border-slate-200">
+                    className="flex items-center justify-between py-2.5 px-3 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors border border-transparent hover:border-slate-200">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-black text-xs">
+                      <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-blue-700 dark:text-blue-400 font-black text-xs">
                         {(admin.firmName || admin.name || '?').charAt(0).toUpperCase()}
                       </div>
                       <div>
-                        <p className="text-sm font-bold text-slate-800">{admin.firmName || admin.name || 'Unknown'}</p>
+                        <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{admin.firmName || admin.name || 'Unknown'}</p>
                         <p className="text-xs text-slate-400">{fmtDate(view === 'expiring' ? admin.subscriptionExpiresAt : admin.createdAt)}</p>
                       </div>
                     </div>
@@ -148,7 +148,7 @@ function RevenueOverview({ stats }) {
                         {admin.planType || 'FREE'}
                       </span>
                       {daysLeft !== null && view === 'expiring' && (
-                        <p className={`text-xs font-bold mt-0.5 ${daysLeft <= 3 ? 'text-red-600' : 'text-amber-600'}`}>
+                        <p className={`text-xs font-bold mt-0.5 ${daysLeft <= 3 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>
                           {daysLeft}d left
                         </p>
                       )}
@@ -187,9 +187,9 @@ function CouponAnalytics() {
         <StatCard icon={ShoppingBag} label="Revenue via coupons" value={fmt(summary.totalRevenueFromCouponInvoices)} sub="billed amount" color="green"  />
         <StatCard icon={Percent}     label="Unique coupons used" value={summary.uniqueCouponsUsed || 0}      sub="different codes"color="amber"  />
       </div>
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100">
-          <h3 className="font-black text-slate-800 flex items-center gap-2">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-700">
+          <h3 className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
             <Tag size={16} className="text-violet-500"/> Top coupon codes (last 90 days)
           </h3>
         </div>
@@ -202,38 +202,38 @@ function CouponAnalytics() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b border-slate-100">
+              <thead className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-700">
                 <tr>
-                  <th className="p-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-wider">Coupon code</th>
-                  <th className="p-4 text-center text-[10px] font-black text-slate-500 uppercase tracking-wider">Usage</th>
-                  <th className="p-4 text-right text-[10px] font-black text-slate-500 uppercase tracking-wider">Discount given</th>
-                  <th className="p-4 text-right text-[10px] font-black text-slate-500 uppercase tracking-wider">Revenue generated</th>
-                  <th className="p-4 text-right text-[10px] font-black text-slate-500 uppercase tracking-wider">Last used</th>
+                  <th className="p-4 text-left text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">Coupon code</th>
+                  <th className="p-4 text-center text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">Usage</th>
+                  <th className="p-4 text-right text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">Discount given</th>
+                  <th className="p-4 text-right text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">Revenue generated</th>
+                  <th className="p-4 text-right text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">Last used</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {coupons.map((c, i) => (
-                  <tr key={c.code} className="hover:bg-slate-50 transition-colors">
+                  <tr key={c.code} className="hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
                     <td className="p-4">
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-black text-slate-400 w-5">{i + 1}</span>
-                        <span className="font-black text-violet-600 font-mono bg-violet-50 px-2.5 py-1 rounded-lg text-xs">
+                        <span className="font-black text-violet-600 dark:text-violet-400 font-mono bg-violet-50 dark:bg-violet-900/20 px-2.5 py-1 rounded-lg text-xs">
                           {c.code}
                         </span>
                       </div>
                     </td>
                     <td className="p-4 text-center">
                       <div className="flex items-center justify-center gap-1">
-                        <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden w-16">
+                        <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden w-16">
                           <div className="h-full bg-violet-500 rounded-full"
                             style={{ width: `${Math.min((c.usageCount / (coupons[0]?.usageCount || 1)) * 100, 100)}%` }}/>
                         </div>
-                        <span className="font-black text-slate-800">{c.usageCount}</span>
+                        <span className="font-black text-slate-800 dark:text-slate-100">{c.usageCount}</span>
                       </div>
                     </td>
-                    <td className="p-4 text-right"><span className="font-black text-red-600">{fmt(c.totalDiscount)}</span></td>
-                    <td className="p-4 text-right"><span className="font-black text-green-600">{fmt(c.totalRevenue)}</span></td>
-                    <td className="p-4 text-right text-slate-500 text-xs">{fmtDate(c.lastUsed)}</td>
+                    <td className="p-4 text-right"><span className="font-black text-red-600 dark:text-red-400">{fmt(c.totalDiscount)}</span></td>
+                    <td className="p-4 text-right"><span className="font-black text-green-600 dark:text-green-400">{fmt(c.totalRevenue)}</span></td>
+                    <td className="p-4 text-right text-slate-500 dark:text-slate-400 text-xs">{fmtDate(c.lastUsed)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -258,20 +258,20 @@ export default function SuperAdminRevenue() {
     <div className="max-w-6xl mx-auto space-y-6 pb-10">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-black text-slate-800 flex items-center gap-2">
-            <BarChart3 className="text-blue-600"/> Revenue Dashboard
+          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <BarChart3 className="text-blue-600 dark:text-blue-400"/> Revenue Dashboard
           </h1>
-          <p className="text-slate-500 text-sm mt-0.5">Subscriptions, MRR, churn & coupon analytics</p>
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5">Subscriptions, MRR, churn & coupon analytics</p>
         </div>
-        <button onClick={() => refetch()} className="p-2 hover:bg-slate-100 rounded-xl text-slate-400 transition-colors">
+        <button onClick={() => refetch()} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-400 transition-colors">
           <RefreshCw size={18}/>
         </button>
       </div>
-      <div className="flex gap-2 bg-slate-100 p-1 rounded-2xl w-fit">
-        <button onClick={() => setTab('revenue')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${tab === 'revenue' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+      <div className="flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-2xl w-fit">
+        <button onClick={() => setTab('revenue')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${tab === 'revenue' ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'}`}>
           <BarChart3 size={14}/> Revenue overview
         </button>
-        <button onClick={() => setTab('coupons')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${tab === 'coupons' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+        <button onClick={() => setTab('coupons')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${tab === 'coupons' ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'}`}>
           <Tag size={14}/> Coupon analytics
         </button>
       </div>

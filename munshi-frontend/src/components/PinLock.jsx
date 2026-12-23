@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Lock, Shield, Eye, EyeOff, RefreshCw, KeyRound, CheckCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { clearSession } from '../utils/session';
 
 const MAX_IDLE_MS = 5 * 60 * 1000;
 const PIN_LENGTH = 6;
@@ -76,7 +77,10 @@ const PinLock = () => {
     if (!isAdmin) return;
     checkPinSetup();
     const handleVisibilityChange = () => { if (document.hidden) lockScreen(); };
-    const handleBlur = () => lockScreen();
+    // Clicking into the Razorpay checkout iframe also blurs the window; that is not "away"
+    const handleBlur = () => setTimeout(() => {
+      if (document.activeElement?.tagName !== 'IFRAME') lockScreen();
+    }, 0);
     const events = ['mousedown', 'keydown', 'scroll', 'touchstart'];
     events.forEach(e => document.addEventListener(e, resetIdleTimer, { passive: true }));
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -103,6 +107,14 @@ const PinLock = () => {
     }
   };
 
+  const handlePinPaste = (e, isConfirm = false) => {
+    const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, PIN_LENGTH);
+    if (digits.length !== PIN_LENGTH) return;
+    e.preventDefault();
+    (isConfirm ? setConfirmPin : setPin)(digits.split(''));
+    setError('');
+  };
+
   const handlePinKeyDown = (index, e, isConfirm = false) => {
     if (e.key === 'Backspace') {
       const current = isConfirm ? [...confirmPin] : [...pin];
@@ -125,9 +137,9 @@ const PinLock = () => {
       setAttempts(0);
       resetIdleTimer();
     } catch (err) {
-      setError(err.response?.data?.message || 'Wrong PIN');
+      setError(err.isOffline ? 'Internet nahi hai, PIN verify nahi ho paya' : (err.response?.data?.message || 'Wrong PIN'));
       setPin(['', '', '', '', '', '']);
-      setAttempts(a => a + 1);
+      if (!err.isOffline) setAttempts(a => a + 1);
       setTimeout(() => pinRefs.current[0]?.focus(), 100);
     } finally {
       setIsLoading(false);
@@ -170,6 +182,7 @@ const PinLock = () => {
           value={digit}
           onChange={e => handlePinChange(i, e.target.value, isConfirm)}
           onKeyDown={e => handlePinKeyDown(i, e, isConfirm)}
+          onPaste={e => handlePinPaste(e, isConfirm)}
           className={`w-10 h-12 sm:w-12 sm:h-14 text-center text-xl sm:text-2xl font-black border-2 rounded-xl outline-none transition-all
             ${error ? 'border-red-400 bg-red-50 text-red-600' 
                     : digit ? 'border-indigo-500 bg-indigo-50 text-indigo-700' 
@@ -222,8 +235,8 @@ const PinLock = () => {
                   {showPin ? <EyeOff size={14}/> : <Eye size={14}/>} 
                   {showPin ? 'Hide' : 'Show'} PIN <span className="hidden sm:inline-block opacity-40 ml-1">(Space)</span>
                 </button>
-                {mode === 'verify' && attempts >= 3 && (
-                  <button onClick={() => { localStorage.clear(); window.location.href = '/'; }} className="text-red-500 hover:underline">Forgot? Logout</button>
+                {mode === 'verify' && (attempts >= 3 || error) && (
+                  <button onClick={() => { clearSession(); window.location.hash = '/'; }} className="text-red-500 hover:underline">Forgot? Logout</button>
                 )}
               </div>
 

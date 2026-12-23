@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Send, Plus, Trash2, Search, X, History, ListTodo, CalendarClock, PackagePlus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const OrderList = () => {
   const [activeTab, setActiveTab] = useState('PENDING'); 
@@ -36,9 +37,9 @@ const OrderList = () => {
         api.get('/products'),
         api.get('/purchases/suppliers')
       ]);
-      setOrders(orderRes.data);
-      setProducts(prodRes.data);
-      setSuppliers(supRes.data);
+      setOrders(toList(orderRes.data, 'orders'));
+      setProducts(toList(prodRes.data, 'products'));
+      setSuppliers(toList(supRes.data, 'suppliers'));
     } catch (e) { toast.error("Failed to load data"); }
     finally { setIsLoading(false); }
   };
@@ -47,7 +48,7 @@ const OrderList = () => {
     setIsLoading(true);
     try {
       const res = await api.get('/order-list/history');
-      setHistoryList(res.data);
+      setHistoryList(toList(res.data, 'orders'));
     } catch (e) { toast.error("Failed to load history"); }
     finally { setIsLoading(false); }
   };

@@ -6,6 +6,8 @@ export const saveOrder = async (orderData) => {
       const res = await api.post('/customer-orders', orderData);
       return { success: true, data: res.data, synced: true };
     } catch (error) {
+      // Only a network failure is "offline"; a rejected order must reach the user
+      if (!error.isOffline) throw error;
       return fallbackToLocal(orderData);
     }
   } else {
@@ -24,12 +26,14 @@ window.addEventListener('online', async () => {
   const pending = JSON.parse(localStorage.getItem('pending_orders') || '[]');
   if (pending.length > 0) {
     console.log("Internet wapas aa gaya! Syncing started...");
+    const failed = [];
     for (const order of pending) {
       try {
         await api.post('/customer-orders', order);
-      } catch (e) { console.error("Sync failed for one order"); }
+      } catch { failed.push(order); }
     }
-    localStorage.removeItem('pending_orders');
-    alert("Saara offline data online upload ho gaya hai!");
+    // Keep whatever did not reach the server, so nothing is lost
+    if (failed.length) localStorage.setItem('pending_orders', JSON.stringify(failed));
+    else localStorage.removeItem('pending_orders');
   }
 });

@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { Download, FileText, ShoppingCart, Bell, CheckCircle, AlertCircle } from 'lucide-react';
 import toast  from 'react-hot-toast';
 import api    from '../api/axiosConfig';
+import { localDate } from '../utils/date';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 
 export default function TallyExport() {
-  const today      = new Date().toISOString().split('T')[0];
+  const today      = localDate();
   const monthStart = `${today.slice(0, 7)}-01`;
 
   const [fromDate,  setFromDate]  = useState(monthStart);

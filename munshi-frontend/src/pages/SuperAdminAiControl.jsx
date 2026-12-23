@@ -28,7 +28,7 @@ function ToggleSwitch({ checked, onChange }) {
   return (
     <button onClick={() => onChange(!checked)}
       className={`w-11 h-6 rounded-full transition-colors flex-shrink-0 relative ${checked ? 'bg-blue-600' : 'bg-slate-300'}`}>
-      <span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${checked ? 'translate-x-5' : 'translate-x-0.5'}`}/>
+      <span className={`absolute top-0.5 w-5 h-5 bg-white dark:bg-slate-900 rounded-full shadow transition-transform ${checked ? 'translate-x-5' : 'translate-x-0.5'}`}/>
     </button>
   );
 }
@@ -84,10 +84,10 @@ export default function SuperAdminAiControl() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-black text-slate-800 flex items-center gap-2">
-            <Bot className="text-indigo-600"/> AI Master Control
+          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <Bot className="text-indigo-600 dark:text-indigo-400"/> AI Master Control
           </h1>
-          <p className="text-slate-500 text-sm mt-0.5">
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5">
             Global prompts & settings that all admin AI chatbots inherit
           </p>
         </div>
@@ -97,7 +97,7 @@ export default function SuperAdminAiControl() {
           className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-black transition-all
             ${changed
               ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-md'
-              : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
             }`}>
           {saveMut.isPending ? <RefreshCw size={14} className="animate-spin"/> : <Save size={14}/>}
           {changed ? 'Save changes' : 'No changes'}
@@ -105,9 +105,9 @@ export default function SuperAdminAiControl() {
       </div>
 
       {/* Info strip */}
-      <div className="flex items-start gap-3 bg-indigo-50 border border-indigo-200 rounded-2xl p-4">
-        <Globe size={16} className="text-indigo-600 flex-shrink-0 mt-0.5"/>
-        <p className="text-indigo-700 text-sm leading-relaxed">
+      <div className="flex items-start gap-3 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4">
+        <Globe size={16} className="text-indigo-600 dark:text-indigo-400 flex-shrink-0 mt-0.5"/>
+        <p className="text-indigo-700 dark:text-indigo-400 text-sm leading-relaxed">
           These settings are the <strong>global defaults</strong> for every admin's AI assistant.
           Individual admins can override with their own Gemini API key in Settings, but this
           system prompt and tone apply to all shops using the platform Gemini key.
@@ -119,10 +119,10 @@ export default function SuperAdminAiControl() {
         <div className="lg:col-span-2 space-y-5">
 
           {/* System Prompt */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center gap-2 mb-3">
               <MessageSquare size={16} className="text-indigo-500"/>
-              <h3 className="font-black text-slate-800">System prompt</h3>
+              <h3 className="font-black text-slate-800 dark:text-slate-100">System prompt</h3>
               <span className="ml-auto text-xs text-slate-400">
                 {config.AI_SYSTEM_PROMPT.length} chars
               </span>
@@ -131,22 +131,22 @@ export default function SuperAdminAiControl() {
               rows={8}
               value={config.AI_SYSTEM_PROMPT}
               onChange={e => set('AI_SYSTEM_PROMPT', e.target.value)}
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400 resize-y font-mono leading-relaxed"
+              className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-indigo-400 resize-y font-mono leading-relaxed"
               placeholder="System prompt for all admin AI chatbots..."/>
             <button onClick={() => set('AI_SYSTEM_PROMPT', DEFAULT_PROMPT)}
-              className="mt-2 text-xs text-indigo-600 hover:underline font-bold">
+              className="mt-2 text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-bold">
               Reset to default
             </button>
           </div>
 
           {/* Knowledge Base */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center gap-2 mb-3">
               <BookOpen size={16} className="text-indigo-500"/>
-              <h3 className="font-black text-slate-800">Knowledge base</h3>
+              <h3 className="font-black text-slate-800 dark:text-slate-100">Knowledge base</h3>
               <span className="ml-1 text-xs text-slate-400">(optional)</span>
             </div>
-            <p className="text-xs text-slate-500 mb-3 leading-relaxed">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
               Extra context injected into every AI session — pricing policies, product categories,
               regional information, compliance rules, etc.
             </p>
@@ -154,35 +154,35 @@ export default function SuperAdminAiControl() {
               rows={5}
               value={config.AI_KNOWLEDGE_BASE}
               onChange={e => set('AI_KNOWLEDGE_BASE', e.target.value)}
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400 resize-y leading-relaxed"
+              className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-indigo-400 resize-y leading-relaxed"
               placeholder="e.g. Our platform supports retail, wholesale, jewellery, pharmacy, and grocery shops. GST rates in India: 0%, 5%, 12%, 18%, 28%..."/>
           </div>
 
           {/* Churn config */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center gap-2 mb-4">
               <Sliders size={16} className="text-indigo-500"/>
-              <h3 className="font-black text-slate-800">Churn prediction thresholds</h3>
+              <h3 className="font-black text-slate-800 dark:text-slate-100">Churn prediction thresholds</h3>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                   Inactivity = at-risk (days)
                 </label>
                 <input type="number" min="1" max="90"
                   value={config.CHURN_RISK_DAYS}
                   onChange={e => set('CHURN_RISK_DAYS', e.target.value)}
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400"/>
+                  className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-indigo-400"/>
                 <p className="text-[10px] text-slate-400 mt-1">Days with no new bills = flag admin</p>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                   Bill drop = at-risk (%)
                 </label>
                 <input type="number" min="10" max="100"
                   value={config.CHURN_BILL_DROP_THRESHOLD}
                   onChange={e => set('CHURN_BILL_DROP_THRESHOLD', e.target.value)}
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400"/>
+                  className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-indigo-400"/>
                 <p className="text-[10px] text-slate-400 mt-1">% drop in monthly billing = flag admin</p>
               </div>
             </div>
@@ -192,25 +192,25 @@ export default function SuperAdminAiControl() {
         {/* Right — tone + preview */}
         <div className="space-y-5">
           {/* Tone */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center gap-2 mb-3">
               <Sparkles size={16} className="text-indigo-500"/>
-              <h3 className="font-black text-slate-800">Response tone</h3>
+              <h3 className="font-black text-slate-800 dark:text-slate-100">Response tone</h3>
             </div>
             <div className="space-y-2">
               {TONE_OPTIONS.map(t => (
                 <button key={t.value} onClick={() => set('AI_TONE', t.value)}
                   className={`w-full flex items-start gap-3 p-3 rounded-xl border text-left transition-all
                     ${config.AI_TONE === t.value
-                      ? 'border-indigo-400 bg-indigo-50'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-900/20'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
                     }`}>
                   <div className={`w-4 h-4 rounded-full border-2 flex-shrink-0 mt-0.5 flex items-center justify-center
-                    ${config.AI_TONE === t.value ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300'}`}>
-                    {config.AI_TONE === t.value && <div className="w-1.5 h-1.5 bg-white rounded-full"/>}
+                    ${config.AI_TONE === t.value ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300 dark:border-slate-700'}`}>
+                    {config.AI_TONE === t.value && <div className="w-1.5 h-1.5 bg-white dark:bg-slate-900 rounded-full"/>}
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-slate-800">{t.label}</p>
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{t.label}</p>
                     <p className="text-xs text-slate-400 mt-0.5">{t.desc}</p>
                   </div>
                 </button>
@@ -219,25 +219,25 @@ export default function SuperAdminAiControl() {
           </div>
 
           {/* Language */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center gap-2 mb-3">
               <Globe size={16} className="text-indigo-500"/>
-              <h3 className="font-black text-slate-800">Response language</h3>
+              <h3 className="font-black text-slate-800 dark:text-slate-100">Response language</h3>
             </div>
             <div className="space-y-2">
               {LANGUAGE_OPTIONS.map(l => (
                 <button key={l.value} onClick={() => set('AI_LANGUAGE', l.value)}
                   className={`w-full flex items-start gap-3 p-3 rounded-xl border text-left transition-all
                     ${config.AI_LANGUAGE === l.value
-                      ? 'border-indigo-400 bg-indigo-50'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-900/20'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
                     }`}>
                   <div className={`w-4 h-4 rounded-full border-2 flex-shrink-0 mt-0.5 flex items-center justify-center
-                    ${config.AI_LANGUAGE === l.value ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300'}`}>
-                    {config.AI_LANGUAGE === l.value && <div className="w-1.5 h-1.5 bg-white rounded-full"/>}
+                    ${config.AI_LANGUAGE === l.value ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300 dark:border-slate-700'}`}>
+                    {config.AI_LANGUAGE === l.value && <div className="w-1.5 h-1.5 bg-white dark:bg-slate-900 rounded-full"/>}
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-slate-800">{l.label}</p>
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{l.label}</p>
                     <p className="text-xs text-slate-400 mt-0.5">{l.desc}</p>
                   </div>
                 </button>
@@ -246,10 +246,10 @@ export default function SuperAdminAiControl() {
           </div>
 
           {/* Max tokens */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-black text-slate-800 text-sm">Max response tokens</h3>
-              <span className="font-black text-indigo-600">{config.AI_MAX_TOKENS}</span>
+              <h3 className="font-black text-slate-800 dark:text-slate-100 text-sm">Max response tokens</h3>
+              <span className="font-black text-indigo-600 dark:text-indigo-400">{config.AI_MAX_TOKENS}</span>
             </div>
             <input type="range" min="200" max="2000" step="100"
               value={config.AI_MAX_TOKENS}
@@ -261,13 +261,13 @@ export default function SuperAdminAiControl() {
           </div>
 
           {/* Preview toggle */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-black text-slate-800 text-sm">Full prompt preview</h3>
+              <h3 className="font-black text-slate-800 dark:text-slate-100 text-sm">Full prompt preview</h3>
               <ToggleSwitch checked={preview} onChange={setPreview}/>
             </div>
             {preview && (
-              <pre className="text-[11px] text-slate-500 bg-slate-50 rounded-xl p-3 overflow-auto max-h-60 whitespace-pre-wrap leading-relaxed font-mono">
+              <pre className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 overflow-auto max-h-60 whitespace-pre-wrap leading-relaxed font-mono">
                 {fullPrompt}
               </pre>
             )}

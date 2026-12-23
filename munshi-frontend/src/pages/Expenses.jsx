@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { WalletCards, Plus, Trash2, Calendar, TrendingDown, Receipt } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { localDate, localMonth } from '../utils/date';
+import { toList } from '../utils/list';
 
 const Expenses = () => {
   const [expenses, setExpenses] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
-  const [newExpense, setNewExpense] = useState({ title: '', amount: '', date: new Date().toISOString().split('T')[0] });
+  const [selectedMonth, setSelectedMonth] = useState(localMonth());
+  const [newExpense, setNewExpense] = useState({ title: '', amount: '', date: localDate() });
 
   useEffect(() => { 
     fetchExpenses(); 
@@ -17,7 +19,7 @@ const Expenses = () => {
     setIsLoading(true);
     try {
       const res = await api.get(`/expenses?month=${selectedMonth}`);
-      setExpenses(res.data);
+      setExpenses(toList(res.data, 'expenses'));
     } catch (e) { toast.error("Failed to load expenses"); }
     finally { setIsLoading(false); }
   };
@@ -28,7 +30,7 @@ const Expenses = () => {
     try {
       await api.post('/expenses', newExpense);
       toast.success("Expense added successfully!");
-      setNewExpense({ title: '', amount: '', date: new Date().toISOString().split('T')[0] });
+      setNewExpense({ title: '', amount: '', date: localDate() });
       fetchExpenses(); // List refresh
     } catch(e) { toast.error("Failed to add expense"); }
   };
@@ -43,9 +45,9 @@ const Expenses = () => {
   };
 
   const totalExpense = expenses.reduce((sum, exp) => sum + exp.amount, 0);
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = localDate();
   const todaysExpense = expenses
-    .filter(exp => new Date(exp.date).toISOString().split('T')[0] === todayStr)
+    .filter(exp => localDate(new Date(exp.date)) === todayStr)
     .reduce((sum, exp) => sum + exp.amount, 0);
 
   const categories = ["Chai & Snacks ☕", "Electricity Bill ⚡", "Shop Rent 🏠", "Staff Salary 👥", "Stationery 📝", "Maintenance 🔧"];

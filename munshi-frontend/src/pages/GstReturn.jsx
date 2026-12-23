@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../api/axiosConfig';
+import { localMonth, previousMonth, financialYearStart } from '../utils/date';
 import toast from 'react-hot-toast';
 import {
   FileText, Download, RefreshCw, ChevronDown, ChevronRight,
@@ -10,8 +11,9 @@ import {
 
 const fmt  = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 const fmtn = v => Number(v || 0).toLocaleString('en-IN');
-const curMonth = () => new Date().toISOString().slice(0, 7);
-const prevMonth = () => { const d = new Date(); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7); };
+const curMonth  = localMonth;
+const prevMonth = previousMonth;
+const FY_YEARS  = Array.from({ length: financialYearStart() - 2022 }, (_, i) => 2023 + i);
 
 function StatCard({ label, value, sub, color = 'slate', icon: Icon }) {
   const colors = {
@@ -79,10 +81,10 @@ function InvoiceRow({ inv, idx }) {
 export default function GstReturn({ user }) {
   const isAdmin      = user?.role === 'ADMIN';
   const isSuperAdmin = user?.role === 'SUPERADMIN';
-  const [tab,        setTab]      = useState('gstr3b');
+  const [tab,        setTab]      = useState(isSuperAdmin ? 'superadmin' : 'gstr3b');
   const [month,      setMonth]    = useState(prevMonth());
   const [quarter,    setQuarter]  = useState(1);
-  const [year,       setYear]     = useState(new Date().getFullYear());
+  const [year,       setYear]     = useState(financialYearStart());
   const [gstr1,      setGstr1]    = useState(null);
   const [gstr3b,     setGstr3b]   = useState(null);
   const [quarterly,  setQuarterly]= useState(null);
@@ -509,7 +511,7 @@ export default function GstReturn({ user }) {
           <div>
             <div className="flex flex-wrap items-center gap-3 mb-4">
               <select value={year} onChange={e => setYear(Number(e.target.value))} className="border dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 outline-none transition-colors">
-                {[2023,2024,2025,2026].map(y => <option key={y} value={y}>{y}-{String(y+1).slice(-2)}</option>)}
+                {FY_YEARS.map(y => <option key={y} value={y}>{y}-{String(y+1).slice(-2)}</option>)}
               </select>
               <select value={quarter} onChange={e => setQuarter(Number(e.target.value))} className="border dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 outline-none transition-colors">
                 <option value={1}>Q1 (Apr-Jun)</option>

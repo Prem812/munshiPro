@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import { cacheCoupons, getCachedCoupons } from '../api/offlineStore';
 
 const INDIA_STATES = [
@@ -59,8 +60,8 @@ const Coupons = () => {
   const fetchCoupons = async () => {
     try {
       const res = await api.get('/coupons');
-      cacheCoupons(res.data);
-      setCoupons(res.data);
+      cacheCoupons(toList(res.data, 'coupons'));
+      setCoupons(toList(res.data, 'coupons'));
       setIsOffline(false);
     } catch (err) {
       if (err.isOffline) { setCoupons(getCachedCoupons()); setIsOffline(true); }
@@ -86,7 +87,7 @@ const Coupons = () => {
       validFrom:          coupon.validFrom ? coupon.validFrom.split('T')[0] : '',
       validUntil:         coupon.validUntil ? coupon.validUntil.split('T')[0] : '',
       usageLimit:         coupon.usageLimit || '',
-      usageLimitPerUser:  coupon.usageLimitPerUser || '1',
+      usageLimitPerUser:  String(coupon.usageLimitPerUser ?? 1),
       channel:            coupon.channel || 'BOTH',
       applicableFor:      coupon.applicableFor || 'ALL',
       customerStatus:     coupon.customerStatus || 'ALL',
@@ -113,7 +114,7 @@ const Coupons = () => {
         minOrderValue:     Number(form.minOrderValue) || 0,
         maxDiscountAmount: form.maxDiscountAmount ? Number(form.maxDiscountAmount) : null,
         usageLimit:        form.usageLimit ? Number(form.usageLimit) : null,
-        usageLimitPerUser: Number(form.usageLimitPerUser) || 1,
+        usageLimitPerUser: form.usageLimitPerUser === '' ? 1 : Number(form.usageLimitPerUser),
         minLifetimeSpend:  form.minLifetimeSpend ? Number(form.minLifetimeSpend) : null,
         applicableFor:     form.applicableFor === 'ALL' ? null : form.applicableFor,
         applicableState:   form.applicableState === 'ALL' ? null : form.applicableState,

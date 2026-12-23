@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Store, ArrowRightLeft, Plus, CheckCircle, X, RefreshCw, Package } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api   from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const fmt = v => `₹${Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:0})}`;
 
@@ -16,10 +17,10 @@ export default function MultiStore() {
   const [productSearch,setProductSearch]=useState('');
 
   const {data:stores=[],isLoading:sl,refetch:refetchStores} = useQuery({
-    queryKey:['stores'],queryFn:()=>api.get('/multistore/stores').then(r=>r.data),staleTime:1000*60*5
+    queryKey:['stores'],queryFn:()=>api.get('/multistore/stores').then(r => toList(r.data)),staleTime:1000*60*5
   });
   const {data:transfers=[],isLoading:tl,refetch:refetchTx} = useQuery({
-    queryKey:['transfers'],queryFn:()=>api.get('/multistore/transfers').then(r=>r.data),staleTime:1000*60*2
+    queryKey:['transfers'],queryFn:()=>api.get('/multistore/transfers').then(r => toList(r.data)),staleTime:1000*60*2
   });
   const {data:summary} = useQuery({
     queryKey:['store-summary'],queryFn:()=>api.get('/multistore/inventory-summary').then(r=>r.data),staleTime:1000*60*5

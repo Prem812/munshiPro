@@ -2,15 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import { LifeBuoy, Send, MessageSquare, Clock, ArrowLeft, CheckCircle2, ShieldAlert, HourglassIcon, Lock, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { SOCKET_URL } from '../config';
+import { toList } from '../utils/list';
 import { io } from 'socket.io-client';
 
 const STATUS_COLOR = {
-  OPEN:        'bg-amber-100 text-amber-700',
-  SEEN:        'bg-blue-100 text-blue-700',
-  IN_PROGRESS: 'bg-indigo-100 text-indigo-700',
-  OBSERVATION: 'bg-purple-100 text-purple-700',
-  RESOLVED:    'bg-emerald-100 text-emerald-700',
-  CLOSED:      'bg-slate-100 text-slate-500',
+  OPEN:        'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400',
+  SEEN:        'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400',
+  IN_PROGRESS: 'bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400',
+  OBSERVATION: 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400',
+  RESOLVED:    'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400',
+  CLOSED:      'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400',
 };
 
 const SuperAdminTickets = () => {
@@ -29,7 +31,7 @@ const SuperAdminTickets = () => {
   useEffect(() => {
     fetchGlobalTickets();
 
-    const socket = io(import.meta.env.VITE_API_URL || 'http://localhost:3000', {
+    const socket = io(SOCKET_URL, {
       query: { userId: currentUserId },
       transports: ['websocket'],
     });
@@ -65,7 +67,7 @@ const SuperAdminTickets = () => {
   const fetchGlobalTickets = async () => {
     try {
       const res = await api.get('/tickets/all');
-      setTickets(res.data);
+      setTickets(toList(res.data, 'tickets'));
     } catch {
       console.error('Failed to load tickets');
     } finally {
@@ -77,7 +79,7 @@ const SuperAdminTickets = () => {
     setSelectedTicket(ticket);
     try {
       const res = await api.get(`/tickets/${ticket.id}/messages`);
-      setMessages(res.data);
+      setMessages(toList(res.data, 'messages'));
       // Join the ticket's socket room
       socketRef.current?.emit('joinTicket', ticket.id);
     } catch {
@@ -117,27 +119,27 @@ const SuperAdminTickets = () => {
     <div className="max-w-[1600px] mx-auto h-[calc(100vh-6rem)] flex flex-col gap-4">
 
       {/* Header */}
-      <div className="flex justify-between items-center bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-        <h1 className="text-xl font-black text-slate-800 flex items-center gap-2">
-          <ShieldAlert className="text-red-600" /> Admin Support Center
+      <div className="flex justify-between items-center bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700">
+        <h1 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+          <ShieldAlert className="text-red-600 dark:text-red-400" /> Admin Support Center
         </h1>
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold bg-slate-100 px-3 py-1 rounded-full text-slate-500">
+          <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full text-slate-500 dark:text-slate-400">
             Total: {tickets.length}
           </span>
           <button onClick={fetchGlobalTickets}
-            className="p-2 hover:bg-slate-100 rounded-lg transition-colors">
-            <RefreshCw size={14} className="text-slate-500"/>
+            className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors">
+            <RefreshCw size={14} className="text-slate-500 dark:text-slate-400"/>
           </button>
         </div>
       </div>
 
-      <div className="flex flex-1 min-h-0 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      <div className="flex flex-1 min-h-0 bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
 
         {/* LEFT: Ticket List */}
-        <div className={`w-full md:w-1/3 flex flex-col border-r border-slate-200 ${selectedTicket ? 'hidden md:flex' : 'flex'}`}>
-          <div className="p-4 bg-slate-50 border-b border-slate-200">
-            <h2 className="font-bold text-slate-700 uppercase tracking-wider text-xs">Forwarded Tickets</h2>
+        <div className={`w-full md:w-1/3 flex flex-col border-r border-slate-200 dark:border-slate-700 ${selectedTicket ? 'hidden md:flex' : 'flex'}`}>
+          <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
+            <h2 className="font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider text-xs">Forwarded Tickets</h2>
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-2">
             {isLoading ? (
@@ -149,16 +151,16 @@ const SuperAdminTickets = () => {
               </div>
             ) : tickets.map(t => (
               <div key={t.id} onClick={() => handleSelectTicket(t)}
-                className={`p-3 rounded-lg cursor-pointer border transition-colors ${selectedTicket?.id === t.id ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-slate-200 hover:bg-slate-50'}`}>
+                className={`p-3 rounded-lg cursor-pointer border transition-colors ${selectedTicket?.id === t.id ? 'bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
                 <div className="flex justify-between items-start mb-1">
-                  <span className="text-[10px] font-black text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded uppercase">
+                  <span className="text-[10px] font-black text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/20 px-2 py-0.5 rounded uppercase">
                     {t.admin?.firmName || 'Shop'}
                   </span>
                   <span className={`text-[9px] font-black px-2 py-0.5 rounded uppercase tracking-widest ${STATUS_COLOR[t.status] || STATUS_COLOR.OPEN}`}>
                     {t.status}
                   </span>
                 </div>
-                <h3 className="font-bold text-slate-800 text-sm truncate">{t.title}</h3>
+                <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{t.title}</h3>
                 <p className="text-[10px] text-slate-400 mt-1.5 flex items-center justify-between">
                   <span>By: {t.raisedBy?.name || t.admin?.name || '—'}</span>
                   <span className="flex items-center gap-1">
@@ -171,7 +173,7 @@ const SuperAdminTickets = () => {
         </div>
 
         {/* RIGHT: Chat Panel */}
-        <div className={`w-full md:w-2/3 flex flex-col bg-slate-50/50 ${!selectedTicket ? 'hidden md:flex' : 'flex'}`}>
+        <div className={`w-full md:w-2/3 flex flex-col bg-slate-50/50 dark:bg-slate-950/40 ${!selectedTicket ? 'hidden md:flex' : 'flex'}`}>
           {!selectedTicket ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-400">
               <MessageSquare size={48} className="mb-4 opacity-20"/>
@@ -180,16 +182,16 @@ const SuperAdminTickets = () => {
           ) : (
             <>
               {/* Ticket Header */}
-              <div className="p-4 bg-white border-b border-slate-200 shadow-sm">
+              <div className="p-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <button className="md:hidden p-1.5 bg-slate-100 rounded-md mt-0.5"
+                    <button className="md:hidden p-1.5 bg-slate-100 dark:bg-slate-800 rounded-md mt-0.5"
                       onClick={() => setSelectedTicket(null)}>
                       <ArrowLeft size={16}/>
                     </button>
                     <div>
-                      <h2 className="font-black text-slate-800 text-base leading-tight">{selectedTicket.title}</h2>
-                      <p className="text-xs text-indigo-600 font-bold mt-0.5">
+                      <h2 className="font-black text-slate-800 dark:text-slate-100 text-base leading-tight">{selectedTicket.title}</h2>
+                      <p className="text-xs text-indigo-600 dark:text-indigo-400 font-bold mt-0.5">
                         {selectedTicket.admin?.name} · {selectedTicket.admin?.firmName}
                       </p>
                       {selectedTicket.raisedBy && (
@@ -202,14 +204,14 @@ const SuperAdminTickets = () => {
 
                   {/* Status selector */}
                   {selectedTicket.status === 'CLOSED' ? (
-                    <span className="flex items-center gap-1.5 text-xs font-black text-slate-500 bg-slate-100 px-3 py-1.5 rounded-lg">
+                    <span className="flex items-center gap-1.5 text-xs font-black text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg">
                       <Lock size={12}/> Closed
                     </span>
                   ) : (
                     <select
                       value={selectedTicket.status}
                       onChange={e => updateStatus(e.target.value)}
-                      className="text-xs font-bold border border-slate-200 rounded-lg px-2 py-1.5 outline-none bg-white focus:border-indigo-400">
+                      className="text-xs font-bold border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 outline-none bg-white dark:bg-slate-900 focus:border-indigo-400">
                       <option value="OPEN">OPEN</option>
                       <option value="IN_PROGRESS">IN PROGRESS</option>
                       <option value="OBSERVATION">OBSERVATION</option>
@@ -221,9 +223,9 @@ const SuperAdminTickets = () => {
 
                 {/* Observation notice */}
                 {selectedTicket.status === 'OBSERVATION' && selectedTicket.observationEndsAt && (
-                  <div className="mt-2 bg-purple-50 border border-purple-200 rounded-lg p-2 flex items-center gap-2">
-                    <HourglassIcon size={13} className="text-purple-600 flex-shrink-0"/>
-                    <p className="text-[11px] text-purple-700 font-bold">
+                  <div className="mt-2 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg p-2 flex items-center gap-2">
+                    <HourglassIcon size={13} className="text-purple-600 dark:text-purple-400 flex-shrink-0"/>
+                    <p className="text-[11px] text-purple-700 dark:text-purple-400 font-bold">
                       Observation period ends: {new Date(selectedTicket.observationEndsAt).toLocaleString('en-IN')}
                     </p>
                   </div>
@@ -232,7 +234,7 @@ const SuperAdminTickets = () => {
 
               {/* Issue description */}
               <div className="px-4 pt-3">
-                <div className="bg-indigo-50 border border-indigo-100 p-3 rounded-xl text-indigo-900 text-sm">
+                <div className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 p-3 rounded-xl text-indigo-900 dark:text-indigo-400 text-sm">
                   <p className="font-bold text-xs uppercase tracking-widest text-indigo-500 mb-1">Issue Reported</p>
                   <p>{selectedTicket.description}</p>
                 </div>
@@ -247,7 +249,7 @@ const SuperAdminTickets = () => {
                   const isMe = msg.senderId === currentUserId;
                   return (
                     <div key={msg.id || i} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`rounded-2xl p-3 max-w-[75%] shadow-sm text-sm ${isMe ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>
+                      <div className={`rounded-2xl p-3 max-w-[75%] shadow-sm text-sm ${isMe ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'}`}>
                         {!isMe && (
                           <p className="text-[10px] font-black text-slate-400 mb-1">
                             {msg.sender?.name || 'Unknown'} · {msg.sender?.role || msg.senderRole}
@@ -266,19 +268,19 @@ const SuperAdminTickets = () => {
 
               {/* Message input */}
               {selectedTicket.status === 'CLOSED' ? (
-                <div className="p-3 bg-white border-t border-slate-200 text-center">
+                <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 text-center">
                   <p className="text-xs text-slate-400 flex items-center justify-center gap-1.5">
                     <Lock size={12}/> Ticket is closed — no new messages
                   </p>
                 </div>
               ) : (
-                <div className="p-3 bg-white border-t border-slate-200 flex gap-2">
+                <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex gap-2">
                   <input
                     value={newMessage}
                     onChange={e => setNewMessage(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
                     placeholder="Type your response..."
-                    className="flex-1 bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 outline-none focus:border-indigo-400 text-sm"
+                    className="flex-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 outline-none focus:border-indigo-400 text-sm"
                   />
                   <button onClick={handleSendMessage} disabled={!newMessage.trim()}
                     className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white p-2.5 rounded-xl">

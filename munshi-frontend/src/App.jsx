@@ -7,7 +7,6 @@ import {
   useState, 
   useEffect 
 } from 'react';
-import React                from 'react';
 import api                  from './api/axiosConfig';
 import Layout               from './components/Layout';
 import CustomerLayout       from './components/CustomerLayout';
@@ -32,7 +31,7 @@ import Settings             from './pages/Settings';
 import Orders               from './pages/Orders';
 import Reports              from './pages/Reports';
 import Purchases            from './pages/Purchases';
-import OrderList            from './pages/Orderlist';
+import OrderList            from './pages/OrderList';
 import Expenses             from './pages/Expenses';
 import Employees            from './pages/Employees';
 import GstReturn            from './pages/GstReturn';
@@ -63,7 +62,8 @@ import CustomerCart         from './pages/CustomerCart';
 import CustomerSettings     from './pages/CustomerSettings';
 import CustomerOrders       from './pages/CustomerOrders';
 import CustomerLoyalty      from './pages/CustomerLoyalty';
-import CustomerBookings     from './pages/CustomerBookings';       
+import CustomerBookings     from './pages/CustomerBookings';
+import { AUTH_EVENT, clearSession, getToken, getUser } from './utils/session';       
 
 const IpBlockedPage = ({ ip }) => (
   <div className="min-h-screen bg-slate-900 flex items-center justify-center p-6">
@@ -76,7 +76,7 @@ const IpBlockedPage = ({ ip }) => (
       <div className="bg-slate-100 rounded-xl px-4 py-3 mb-6 font-mono text-sm">
         Your IP: <strong className="text-red-500">{ip}</strong>
       </div>
-      <button onClick={() => { localStorage.clear(); window.location.reload(); }} className="bg-slate-800 text-white px-6 py-2.5 rounded-xl font-bold text-sm" >Back to Login</button>
+      <button onClick={() => { clearSession(); window.location.hash = '/'; window.location.reload(); }} className="bg-slate-800 text-white px-6 py-2.5 rounded-xl font-bold text-sm" >Back to Login</button>
     </div>
   </div>
 );
@@ -86,28 +86,51 @@ function App() {
   const [maintenanceLoaded, setMaintenanceLoaded] = useState(false);
   const [ipBlocked,         setIpBlocked]         = useState(false);
   const [myIp,              setMyIp]              = useState('');
-  const user = JSON.parse(localStorage.getItem('munshi_user') || '{}');
+  const [staffLogin,        setStaffLogin]        = useState(false);
+  const [user,              setUser]              = useState(getUser);
+  const role   = user?.role;
+  const userId = user?.id;
+
+  // Login / logout happen without a page reload, so follow them here
+  useEffect(() => {
+    const sync = () => setUser(getUser());
+    window.addEventListener(AUTH_EVENT, sync);
+    return () => window.removeEventListener(AUTH_EVENT, sync);
+  }, []);
 
   useEffect(() => {
-    api.get('/users/maintenance')
+    // Short timeout: a sleeping backend must not leave the user on a blank screen
+    api.get('/users/maintenance', { timeout: 8000 })
       .then(res => setMaintenance(res.data.enabled ?? false))
       .catch(() => setMaintenance(false))
       .finally(() => setMaintenanceLoaded(true));
-
-    if (user?.role === 'ADMIN' || user?.role === 'EMPLOYEE') {
-      api.get('/settings/check-ip')
-        .then(res => { setMyIp(res.data.ip); if (res.data.blocked) setIpBlocked(true); })
-        .catch(() => {});
-    }
   }, []);
 
-  if (!maintenanceLoaded) return null;
-  if (maintenance && (user?.role === 'CUSTOMER' || !user?.role)) return <MaintenancePage/>;
+  useEffect(() => {
+    if (role !== 'ADMIN' && role !== 'EMPLOYEE') return;
+    let active = true;
+    api.get('/settings/check-ip')
+      .then(res => { if (active) { setMyIp(res.data.ip); setIpBlocked(!!res.data.blocked); } })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [role, userId]);
+
+  if (!maintenanceLoaded) return (
+    <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-300 font-bold text-sm">
+      munshiPro load ho raha hai…
+    </div>
+  );
+  // Staff must still be able to sign in, otherwise nobody can turn maintenance off again
+  if (maintenance && (role === 'CUSTOMER' || (!role && !staffLogin))) {
+    return <MaintenancePage onStaffLogin={role ? undefined : () => setStaffLogin(true)}/>;
+  }
   if (ipBlocked) return <IpBlockedPage ip={myIp}/>;
 
   return (
     <Router>
-      <SyncManager/><PinLock/><AIChatbot/>
+      {getToken() && (role === 'ADMIN' || role === 'EMPLOYEE') && <SyncManager/>}
+      <PinLock key={userId || 'guest'}/>
+      {getToken() && role && role !== 'CUSTOMER' && <AIChatbot/>}
       <Routes>
         {/* ── Public ─────────────────────────────────────────────────────── */}
         <Route path="/"                    element={<Login/>}/>

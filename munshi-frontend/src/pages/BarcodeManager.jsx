@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, Printer, Download, RefreshCw, QrCode, Barcode, X, Check, ChevronDown, Package, AlertCircle, ScanLine, Copy, Camera } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import BarcodeScanner from '../components/BarcodeScanner';
 
 const EAN13Barcode = ({ value, width = 200, height = 80, showText = true }) => {
@@ -182,8 +183,8 @@ const BarcodeManager = () => {
     setIsLoading(true);
     try {
       const res = await api.get('/products');
-      setProducts(res.data);
-      setFiltered(res.data);
+      setProducts(toList(res.data, 'products'));
+      setFiltered(toList(res.data, 'products'));
     } catch { toast.error('Failed to load products'); }
     finally  { setIsLoading(false); }
   };

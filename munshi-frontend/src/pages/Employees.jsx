@@ -25,8 +25,10 @@ import {
 } from 'lucide-react';
 import toast    from 'react-hot-toast';
 import jsPDF    from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import api      from '../api/axiosConfig';
+import { toList } from '../utils/list';
+import { localDate } from '../utils/date';
 
 const downloadSalaryPDF = (slip, empName, firmName = 'munshiPro') => {
   const doc = new jsPDF();
@@ -44,7 +46,7 @@ const downloadSalaryPDF = (slip, empName, firmName = 'munshiPro') => {
   doc.text(`Days Present: ${slip.daysPresent} / ${slip.daysInMonth}`, 20, 58);
   doc.text(`Half Days: ${slip.halfDays}`, 120, 50);
   doc.text(`Days Absent: ${slip.daysAbsent}`, 120, 58);
-  doc.autoTable({
+  autoTable(doc, {
     startY: 68,
     head: [['Vivran (Description)', 'Rashi (Amount)']],
     body: [
@@ -103,7 +105,7 @@ export default function Employees() {
     monthlySalary: '', joiningDate: '', address: '',
     bankAccount: '', panNumber: '',
   });
-  const [attDate, setAttDate]   = useState(now.toISOString().split('T')[0]);
+  const [attDate, setAttDate]   = useState(localDate(now));
   const [attRows, setAttRows]   = useState({});
   const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
   const [selYear, setSelYear]   = useState(now.getFullYear());
@@ -113,16 +115,16 @@ export default function Employees() {
   });
   const { data: employees = [], isLoading: empLoading } = useQuery({
     queryKey: ['employees'],
-    queryFn:  () => api.get('/employees').then(r => r.data),
+    queryFn:  () => api.get('/employees').then(r => toList(r.data)),
   });
   const { data: dailyAtt = [] } = useQuery({
     queryKey: ['att-daily', attDate],
-    queryFn:  () => api.get(`/employees/attendance/daily?date=${attDate}`).then(r => r.data),
+    queryFn:  () => api.get(`/employees/attendance/daily?date=${attDate}`).then(r => toList(r.data)),
     enabled:  tab === 'ATTENDANCE',
   });
   const { data: salaryList = [], isLoading: salLoading } = useQuery({
     queryKey: ['salary', selMonth, selYear],
-    queryFn:  () => api.get(`/employees/salary/monthly?month=${selMonth}&year=${selYear}`).then(r => r.data),
+    queryFn:  () => api.get(`/employees/salary/monthly?month=${selMonth}&year=${selYear}`).then(r => toList(r.data)),
     enabled:  tab === 'SALARY',
   });
   const createMut = useMutation({
@@ -171,7 +173,7 @@ export default function Employees() {
       qc.invalidateQueries({ queryKey: ['att-daily', attDate] });
       setAttRows({});
     },
-    onError: (e) => toast.error(e.message || 'Error aaya'),
+    onError: (e) => toast.error(e.response?.data?.message || e.message || 'Error aaya'),
   });
 
   const genSalMut = useMutation({

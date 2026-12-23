@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Package2, RefreshCw, ArrowRight, Smartphone } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { clearSession, getToken, homePath, setSession } from '../utils/session';
 import toast from 'react-hot-toast';
 
 export default function Login() {
@@ -18,12 +19,10 @@ export default function Login() {
 
   // Redirect if already logged in
   useEffect(() => {
-    const token = localStorage.getItem('munshi_token');
-    const user  = JSON.parse(localStorage.getItem('munshi_user') || '{}');
-    if (!token) return;
-    if (user.role === 'SUPERADMIN') navigate('/superadmin');
-    else if (user.role === 'CUSTOMER') navigate('/customer-dashboard');
-    else navigate('/dashboard');
+    if (!getToken()) return;
+    const path = homePath();
+    if (path === '/') clearSession();   // token without a usable profile
+    else navigate(path, { replace: true });
   }, [navigate]);
 
   // OTP countdown timer
@@ -39,14 +38,16 @@ export default function Login() {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', { mobile, password });
-      if (data.requiresOtp) {
+      if (data.access_token) {
+        finishLogin(data);
+      } else if (data.requiresOtp || data.hasFaceId) {
+        // Face ID has no screen in this app, so those accounts verify by OTP too
+        setOtp(['','','','','','']);
         setStep('otp');
         setOtpTimer(120);
         toast.success('OTP bheja gaya!');
-      } else if (data.hasFaceId) {
-        toast('Face ID detected');
-      } else if (data.access_token) {
-        finishLogin(data);
+      } else {
+        toast.error('Login response samajh nahi aaya. Dobara try karein.');
       }
     } catch (e) {
       toast.error(e.response?.data?.message || 'Login fail ho gaya');
@@ -55,8 +56,10 @@ export default function Login() {
     }
   };
 
-  const handleOtp = async () => {
-    const code = otp.join('');
+  // `digits` is passed in by auto-submit: state is not updated yet at that moment
+  const handleOtp = async (digits = otp) => {
+    if (loading) return;
+    const code = digits.join('');
     if (code.length !== 6) return toast.error('6 digit OTP daalo');
     setLoading(true);
     try {
@@ -71,13 +74,8 @@ export default function Login() {
   };
 
   const finishLogin = (data) => {
-    localStorage.setItem('munshi_token', data.access_token);
-    localStorage.setItem('munshi_user',  JSON.stringify(data.user));
-    const role = data.user?.role;
-    if (role === 'SUPERADMIN')      navigate('/superadmin');
-    else if (role === 'CUSTOMER')   navigate('/customer-dashboard');
-    else if (data.user?.requiresPasswordReset) navigate('/onboarding');
-    else                            navigate('/dashboard');
+    setSession(data.access_token, data.user);
+    navigate(homePath(data.user));
     toast.success('Login successful! 🎉');
   };
 
@@ -87,7 +85,15 @@ export default function Login() {
     next[i] = digit;
     setOtp(next);
     if (digit && i < 5) document.getElementById(`otp-${i+1}`)?.focus();
-    if (i === 5 && digit) setTimeout(() => handleOtp(), 50);
+    if (digit && next.every(Boolean)) handleOtp(next);
+  };
+
+  const handleOtpPaste = (e) => {
+    const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6).split('');
+    if (digits.length !== 6) return;
+    e.preventDefault();
+    setOtp(digits);
+    handleOtp(digits);
   };
 
   const handleOtpKey = (i, e) => {
@@ -179,16 +185,17 @@ export default function Login() {
                     value={digit}
                     onChange={e => handleOtpDigit(i, e.target.value)}
                     onKeyDown={e => handleOtpKey(i, e)}
-                    className="w-11 h-13 text-center text-lg font-black border-2 rounded-xl outline-none transition-colors
-                      dark:bg-slate-700 dark:text-white
-                      ${digit ? 'border-blue-500 bg-blue-50' : 'border-slate-200 dark:border-slate-600'
-                    } focus:border-blue-500"
+                    onPaste={handleOtpPaste}
+                    className={`w-11 h-13 text-center text-lg font-black border-2 rounded-xl outline-none transition-colors
+                      text-slate-800 dark:text-white
+                      ${digit ? 'border-blue-500 bg-blue-50 dark:bg-slate-700' : 'border-slate-200 dark:border-slate-600 dark:bg-slate-700'
+                    } focus:border-blue-500`}
                   />
                 ))}
               </div>
 
               <button
-                onClick={handleOtp}
+                onClick={() => handleOtp()}
                 disabled={loading || otp.join('').length !== 6}
                 className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white py-3.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-colors"
               >

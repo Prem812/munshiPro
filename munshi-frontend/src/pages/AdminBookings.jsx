@@ -169,7 +169,7 @@ export default function AdminBookings() {
 
   const bookings = data?.bookings || [];
   const filtered = search
-    ? bookings.filter(b => b.productName.toLowerCase().includes(search.toLowerCase()) || b.customer?.name?.toLowerCase().includes(search.toLowerCase()))
+    ? bookings.filter(b => (b.productName || '').toLowerCase().includes(search.toLowerCase()) || b.customer?.name?.toLowerCase().includes(search.toLowerCase()))
     : bookings;
 
   return (

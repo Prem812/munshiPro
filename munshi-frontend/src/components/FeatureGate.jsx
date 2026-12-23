@@ -68,15 +68,15 @@ export default function FeatureGate({ feature, featureLabel, children, mode = 'b
         {requiredPlan} Plan Required
       </div>
 
-      <h2 className="text-2xl font-black text-slate-800 mb-2 text-center">
+      <h2 className="text-2xl font-black text-slate-800 dark:text-slate-100 mb-2 text-center">
         {featureLabel || feature}
       </h2>
-      <p className="text-slate-500 text-center max-w-md mb-2">
+      <p className="text-slate-500 dark:text-slate-400 text-center max-w-md mb-2">
         Yeh feature <strong>{requiredPlan}</strong> plan mein available hai.
         Abhi upgrade karo aur is feature ka poora faida uthao.
       </p>
       <p className="text-slate-400 text-sm mb-6">
-        Current plan: <span className="font-bold text-slate-600">{planName}</span>
+        Current plan: <span className="font-bold text-slate-600 dark:text-slate-300">{planName}</span>
       </p>
 
       <div className="flex flex-col sm:flex-row gap-3">
@@ -89,7 +89,7 @@ export default function FeatureGate({ feature, featureLabel, children, mode = 'b
         </button>
         <button
           onClick={() => navigate(-1)}
-          className="bg-slate-100 text-slate-600 px-6 py-3 rounded-xl font-bold hover:bg-slate-200 transition-colors"
+          className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-6 py-3 rounded-xl font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
         >
           Wapas jao
         </button>

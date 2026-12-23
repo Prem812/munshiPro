@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FileText, Printer, Search, ShoppingCart, RefreshCw, Check, X } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import toast from 'react-hot-toast';
 
 function ReorderModal({ invoice, onClose, onConfirm, loading }) {
@@ -68,7 +69,7 @@ const CustomerBills = () => {
   const fetchBills = async () => {
     try {
       const res = await api.get('/invoices/my-bills');
-      setInvoices(res.data);
+      setInvoices(toList(res.data, 'invoices'));
     } catch {
       toast.error('Bills load nahi ho paye');
     } finally {

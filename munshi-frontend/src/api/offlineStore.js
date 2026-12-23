@@ -1,4 +1,5 @@
 import { openDB } from 'idb';
+import { getUser } from '../utils/session';
 
 const QUEUE_KEY = 'munshi_offline_queue';
 const CACHE_KEY = 'munshi_data_cache';
@@ -8,12 +9,52 @@ export const getQueue = () => {
   catch { return []; }
 };
 
+export const QUEUE_EVENT = 'munshi:queue-changed';
+
+/** Returns false when the browser could not store the queue (storage full/blocked). */
 export const saveQueue = (queue) => {
-  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queue)); }
-  catch {}
+  try {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    window.dispatchEvent(new CustomEvent(QUEUE_EVENT));
+    return true;
+  } catch { return false; }
 };
 
-export const enqueue = (type, payload, endpoint = '') => {
+/** Items queued by the logged-in user (a shared counter PC can hold another login's bills). */
+export const getMyQueue = () => {
+  const userId = getUser().id;
+  return getQueue().filter(i => !i.userId || i.userId === userId);
+};
+
+export const updateQueueItem = (id, patch) =>
+  saveQueue(getQueue().map(i => (i.id === id ? { ...i, ...patch } : i)));
+
+/**
+ * Older builds stored offline bills under `pending_sync`, which nothing ever read,
+ * so those bills never reached the server. Bring them into the queue, but only for
+ * review: the shop may have re-entered some by hand since.
+ */
+export const importLegacyPendingBills = () => {
+  try {
+    const old = JSON.parse(localStorage.getItem('pending_sync') || '[]');
+    if (!Array.isArray(old) || !old.length) return 0;
+    const queue = getQueue();
+    const seen  = new Set(queue.map(i => i.id));
+    const items = old
+      .filter(b => b?.payload && !seen.has(`legacy_${b.id}`))
+      .map(b => ({
+        id: `legacy_${b.id}`, type: 'INVOICE', method: 'post', endpoint: '', payload: b.payload,
+        label: b.customerName || b.payload.customerName, createdAt: b.date, retries: 0,
+        status: 'failed', lastError: 'Purana offline bill. Pehle check karein ki ye dobara to nahi bana.',
+      }));
+    if (!saveQueue([...queue, ...items])) return 0;
+    localStorage.removeItem('pending_sync');
+    return items.length;
+  } catch { return 0; }
+};
+
+/** Queue an offline action. Returns its id, or null if it could not be stored. */
+export const enqueue = (type, payload, endpoint = '', label = '') => {
   const queue = getQueue();
   const item  = {
     id:        `${type.toLowerCase()}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -21,12 +62,13 @@ export const enqueue = (type, payload, endpoint = '') => {
     method:    'post',
     endpoint,
     payload,
+    label,
+    userId:    getUser().id,
     createdAt: new Date().toISOString(),
     retries:   0,
   };
   queue.push(item);
-  saveQueue(queue);
-  return item.id;
+  return saveQueue(queue) ? item.id : null;
 };
 
 export const removeFromQueue = (id) => {
@@ -75,7 +117,7 @@ export const validateCouponOffline = (code, orderTotal, customerType, customerSt
   );
 
   if (!coupon) return { valid: false, message: 'Coupon not found or expired' };
-  if (orderTotal < coupon.minOrderValue) {
+  if (orderTotal < (coupon.minOrderValue || 0)) {
     return { valid: false, message: `Min order ₹${coupon.minOrderValue} required` };
   }
   if (coupon.applicableFor && coupon.applicableFor !== customerType) {

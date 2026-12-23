@@ -1,16 +1,28 @@
-# React + Vite
+# munshiPro: frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+GST billing, inventory and customer portal for Indian shops.
+React 19 · Vite 7 · Tailwind CSS v4 · PWA · Electron (Windows)
 
-Currently, two official plugins are available:
+## Run
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+```bash
+npm install
+cp .env.example .env      # set VITE_API_URL to your NestJS server
+npm run dev               # http://localhost:5173
+npm run build             # production files in dist/
+npm run electron:build    # Windows installer in dist_electron/
+```
 
-## React Compiler
+`VITE_API_URL` is read at build time, so build again after changing it.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Where things are
 
-## Expanding the ESLint configuration
+| Path | What |
+|---|---|
+| `src/config.js` | API and socket address (only place it is read) |
+| `src/utils/session.js` | login, logout, landing page per role |
+| `src/utils/date.js` | local (IST) dates, previous month, financial year |
+| `src/api/offlineStore.js` + `src/components/SyncManager.jsx` | offline bills: queue, sync, retry |
+| `src/api/dataEvents.js` | refresh events between pages |
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Roles: SuperAdmin → Admin → Employee → Customer.

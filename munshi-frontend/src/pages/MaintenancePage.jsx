@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-const MaintenancePage = () => {
+const MaintenancePage = ({ onStaffLogin }) => {
   const [dots, setDots] = useState('');
 
   // Animated dots
@@ -127,6 +127,13 @@ const MaintenancePage = () => {
           </div>
         ))}
       </div>
+
+      {onStaffLogin && (
+        <button type="button" onClick={onStaffLogin}
+          style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.55)', fontSize: '13px', textDecoration: 'underline', cursor: 'pointer', marginBottom: '16px' }}>
+          Staff / Admin login
+        </button>
+      )}
 
       {/* Footer */}
       <p style={{ color: 'rgba(255,255,255,0.3)', fontSize: '12px', fontWeight: '500' }}>

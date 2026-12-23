@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const fmt = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}`;
 const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -101,7 +102,7 @@ function NewBookingModal({ onClose, adminId }) {
 
   const { data: products, isLoading: prodLoading } = useQuery({
     queryKey:  ['customer-products', adminId, search],
-    queryFn:   () => api.get(`/products?search=${search}&adminId=${adminId}`).then(r => Array.isArray(r.data) ? r.data : r.data.products || []),
+    queryFn:   () => api.get(`/products?search=${encodeURIComponent(search)}&adminId=${adminId}`).then(r => Array.isArray(r.data) ? r.data : r.data.products || []),
     enabled:   !!adminId,
     staleTime: 60000,
   });
@@ -224,11 +225,17 @@ export default function CustomerBookings() {
   const user = JSON.parse(localStorage.getItem('munshi_user') || '{}');
   const [showModal,  setShowModal]  = useState(false);
   const [activeTab,  setActiveTab]  = useState('ACTIVE');
-  const [adminId,    setAdminId]    = useState('');
+
+  const { data: stores = [] } = useQuery({
+    queryKey: ['my-stores'],
+    queryFn:  () => api.get('/customers/my-stores').then(r => toList(r.data, 'stores')),
+    staleTime: 300000,
+  });
+  const adminId = user.linkedAdminId || stores[0]?.adminId || user.parentId || '';
 
   const { data: bookings = [], isLoading, refetch } = useQuery({
     queryKey: ['customer-bookings', adminId],
-    queryFn:  () => api.get(`/bookings/my${adminId ? `?adminId=${adminId}` : ''}`).then(r => r.data),
+    queryFn:  () => api.get(`/bookings/my${adminId ? `?adminId=${adminId}` : ''}`).then(r => toList(r.data, 'bookings')),
   });
 
   const cancelMut = useMutation({
@@ -284,7 +291,7 @@ export default function CustomerBookings() {
           ))}
         </div>
       )}
-      {showModal && <NewBookingModal onClose={() => setShowModal(false)} adminId={user.linkedAdminId || adminId}/>}
+      {showModal && <NewBookingModal onClose={() => setShowModal(false)} adminId={adminId}/>}
     </div>
   );
 }

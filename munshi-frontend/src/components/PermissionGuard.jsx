@@ -4,15 +4,15 @@ import { ShieldAlert, ArrowLeft } from 'lucide-react';
 
 const AccessDenied = ({ permName }) => (
   <div className="flex flex-col items-center justify-center min-h-[70vh] text-center p-10">
-    <div className="w-20 h-20 bg-red-100 rounded-3xl flex items-center justify-center mx-auto mb-6">
+    <div className="w-20 h-20 bg-red-100 dark:bg-red-900/30 rounded-3xl flex items-center justify-center mx-auto mb-6">
       <ShieldAlert size={36} className="text-red-500" />
     </div>
-    <h1 className="text-2xl font-black text-slate-800 mb-2">Access Denied</h1>
-    <p className="text-slate-500 text-sm max-w-sm leading-relaxed mb-2">
+    <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 mb-2">Access Denied</h1>
+    <p className="text-slate-500 dark:text-slate-400 text-sm max-w-sm leading-relaxed mb-2">
       Aapke paas is page ko dekhne ki permission nahi hai.
     </p>
     {permName && (
-      <p className="text-xs text-slate-400 bg-slate-100 px-3 py-1.5 rounded-lg font-mono mb-6">
+      <p className="text-xs text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg font-mono mb-6">
         Required: <strong>{permName}</strong>
       </p>
     )}

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { clearSession } from '../utils/session';
 
 const INDIA_STATES = [
   "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat","Haryana",
@@ -89,7 +90,7 @@ const IpWhitelistPanel = () => {
     if (!ipv4.test(ip)) return toast.error('Invalid IP format. Use e.g. 192.168.1.5');
     if (allowedIps.includes(ip)) return toast.error('IP already in list');
     setAllowedIps(prev => [...prev, ip]);
-    newIp('');
+    setNewIp('');
   };
 
   const removeIp = (ip) => setAllowedIps(prev => prev.filter(x => x !== ip));
@@ -754,6 +755,7 @@ const SettingsPinGate = () => {
       })
       .catch(() => {
         // Can't check → let them in (fail open)
+        setPinSet(false);
         setUnlocked(true);
       });
   }, [isAdmin]);
@@ -825,7 +827,7 @@ const SettingsPinGate = () => {
           </button>
 
           <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-4 transition-colors">
-            Forgot PIN? <a href="#" onClick={e => { e.preventDefault(); window.location.href='/#/'; }} className="text-blue-500 dark:text-blue-400 font-bold transition-colors">Logout & Reset</a>
+            Forgot PIN? <a href="#" onClick={e => { e.preventDefault(); clearSession(); window.location.hash = '/'; }} className="text-blue-500 dark:text-blue-400 font-bold transition-colors">Logout & Reset</a>
           </p>
         </div>
       </div>

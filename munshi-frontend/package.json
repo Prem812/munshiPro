@@ -14,25 +14,15 @@
     "electron:build": "vite build && electron-builder"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
-    "@nestjs/cache-manager": "^3.1.0",
-    "@nestjs/config": "^4.0.3",
-    "@nestjs/schedule": "^6.1.1",
     "@tailwindcss/vite": "^4.2.0",
     "@tanstack/react-query": "^5.95.0",
-    "@tanstack/react-query-devtools": "^5.95.0",
     "@tanstack/react-virtual": "^3.13.23",
-    "@types/compression": "^1.8.1",
     "@zxing/browser": "^0.1.5",
     "@zxing/library": "^0.21.3",
     "axios": "^1.13.5",
-    "cache-manager": "^7.2.8",
-    "cache-manager-ioredis-yet": "^2.1.2",
-    "compression": "^1.8.1",
     "electron-is-dev": "^3.0.1",
     "face-api.js": "^0.22.2",
     "idb": "^8.0.3",
-    "ioredis": "^5.10.1",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.7",
     "lucide-react": "^0.575.0",
@@ -40,17 +30,14 @@
     "react-dom": "^19.2.0",
     "react-draggable": "^4.5.0",
     "react-hot-toast": "^2.6.0",
-    "react-razorpay": "^3.0.1",
     "react-router-dom": "^7.13.0",
     "react-webcam": "^7.2.0",
     "recharts": "^3.7.0",
     "socket.io-client": "^4.8.3",
     "tailwindcss": "^4.2.0",
     "vite-plugin-pwa": "^1.2.0",
-    "web-push": "^3.6.7",
     "workbox-window": "^7.4.0",
-    "xlsx": "^0.18.5",
-    "xml2js": "^0.6.2"
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
@@ -81,7 +68,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "public/logo.png"
+      "icon": "public/icon-512.png"
     }
   }
 }

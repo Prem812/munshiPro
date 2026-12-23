@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const Orders = () => {
   const [onlineOrders, setOnlineOrders] = useState([]);
@@ -22,7 +23,7 @@ const Orders = () => {
     setIsLoading(true);
     try {
       const res = await api.get('/customer-orders/admin-incoming');
-      setOnlineOrders(res.data);
+      setOnlineOrders(toList(res.data, 'orders'));
     } catch {
       toast.error("Incoming orders load nahi ho paye");
     } finally {

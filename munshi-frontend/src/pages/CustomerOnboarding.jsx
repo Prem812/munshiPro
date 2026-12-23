@@ -12,6 +12,20 @@ const INDIA_STATES = [
   "Jammu and Kashmir","Ladakh"
 ];
 
+// Outside the page component: inside it, every keystroke rebuilt the inputs and lost focus
+const Field = ({ icon: Icon, label, required, children }) => (
+  <div className="space-y-1">
+    <label className="flex items-center gap-1 text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase ml-1">
+      {label} {required && <span className="text-red-500 dark:text-red-400">*</span>}
+      {!required && <span className="text-slate-300 dark:text-slate-600 font-medium normal-case">(optional)</span>}
+    </label>
+    <div className="relative">
+      <Icon className="absolute left-3 top-3 text-slate-400 dark:text-slate-500" size={16}/>
+      {children}
+    </div>
+  </div>
+);
+
 const CustomerOnboarding = () => {
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem('munshi_user')) || {};
@@ -79,19 +93,6 @@ const CustomerOnboarding = () => {
       setLoading(false);
     }
   };
-
-  const Field = ({ icon: Icon, label, required, children }) => (
-    <div className="space-y-1">
-      <label className="flex items-center gap-1 text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase ml-1">
-        {label} {required && <span className="text-red-500 dark:text-red-400">*</span>}
-        {!required && <span className="text-slate-300 dark:text-slate-600 font-medium normal-case">(optional)</span>}
-      </label>
-      <div className="relative">
-        <Icon className="absolute left-3 top-3 text-slate-400 dark:text-slate-500" size={16}/>
-        {children}
-      </div>
-    </div>
-  );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-950 dark:to-slate-900 flex items-center justify-center p-4 transition-colors">

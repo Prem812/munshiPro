@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import { useDataEvent, EVENTS } from '../api/dataEvents';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -38,13 +39,13 @@ const Dashboard = () => {
 
     try {
       const fetches = [
-        canBill || !isEmployee ? api.get('/invoices') : Promise.resolve({ data: [] }),
+        canBill ? api.get('/invoices') : Promise.resolve({ data: [] }),
         canViewInventory       ? api.get('/products') : Promise.resolve({ data: [] }),
       ];
 
       const [invoicesRes, productsRes] = await Promise.all(fetches);
-      const invoices = Array.isArray(invoicesRes.data) ? invoicesRes.data : [];
-      const products = Array.isArray(productsRes.data) ? productsRes.data : (productsRes.data?.products || []);
+      const invoices = toList(invoicesRes.data, 'invoices');
+      const products = toList(productsRes.data, 'products');
 
       const cm = new Date().getMonth(), cy = new Date().getFullYear();
       let monthSales = 0, totalDue = 0, paidCount = 0, partialCount = 0, unpaidCount = 0;

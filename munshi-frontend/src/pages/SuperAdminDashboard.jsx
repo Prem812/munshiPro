@@ -9,6 +9,8 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell, Legend,
 } from 'recharts';
 import api   from '../api/axiosConfig';
+import { localDate, previousMonth } from '../utils/date';
+import { toList } from '../utils/list';
 import toast from 'react-hot-toast';
 
 const fmt  = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}`;
@@ -23,12 +25,12 @@ const COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#14b8a6', '#8b5cf6'
 
 function StatCard({ label, value, icon: Icon, color = 'blue', sub }) {
   const colors = {
-    blue:   'bg-blue-50   border-blue-200   text-blue-700',
-    green:  'bg-green-50  border-green-200  text-green-700',
-    indigo: 'bg-indigo-50 border-indigo-200 text-indigo-700',
-    red:    'bg-red-50    border-red-200    text-red-700',
-    amber:  'bg-amber-50  border-amber-200  text-amber-700',
-    purple: 'bg-purple-50 border-purple-200 text-purple-700',
+    blue:   'bg-blue-50 dark:bg-blue-900/20   border-blue-200 dark:border-blue-800   text-blue-700 dark:text-blue-400',
+    green:  'bg-green-50 dark:bg-green-900/20  border-green-200 dark:border-green-800  text-green-700 dark:text-green-400',
+    indigo: 'bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-400',
+    red:    'bg-red-50 dark:bg-red-900/20    border-red-200 dark:border-red-800    text-red-700 dark:text-red-400',
+    amber:  'bg-amber-50 dark:bg-amber-900/20  border-amber-200 dark:border-amber-800  text-amber-700 dark:text-amber-400',
+    purple: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-400',
   };
   return (
     <div className={`rounded-2xl border p-4 ${colors[color] || colors.blue}`}>
@@ -54,24 +56,19 @@ const SuperAdminDashboard = () => {
   const [selectedAdmin, setSelectedAdmin] = useState(null);
   const [upgradeData, setUpgradeData] = useState({ planType: 'PRO', expiryDate: '' });
 
-  const prevMonth = () => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    return d.toISOString().slice(0, 7);
-  };
 
   const loadData = async () => {
     setIsLoading(true);
     try {
       const [statsRes, gstRes, adminsRes] = await Promise.allSettled([
         api.get('/users/stats'),
-        api.get(`/gst-return/superadmin/all?month=${prevMonth()}`),
+        api.get(`/gst-return/superadmin/all?month=${previousMonth()}`),
         api.get('/users/admins') // Fetching all tenants
       ]);
       
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data);
       if (gstRes.status === 'fulfilled')   setGstSummary(gstRes.value.data);
-      if (adminsRes.status === 'fulfilled') setAdmins(adminsRes.value.data);
+      if (adminsRes.status === 'fulfilled') setAdmins(toList(adminsRes.value.data, 'admins'));
       
     } catch {
       toast.error('Failed to load system data');
@@ -104,8 +101,8 @@ const SuperAdminDashboard = () => {
     setSelectedAdmin(admin);
     // Format existing expiry date for HTML date input (YYYY-MM-DD)
     const existingDate = admin.subscriptionExpiresAt 
-      ? new Date(admin.subscriptionExpiresAt).toISOString().split('T')[0] 
-      : new Date().toISOString().split('T')[0];
+      ? localDate(new Date(admin.subscriptionExpiresAt)) 
+      : localDate();
       
     setUpgradeData({
       planType: admin.planType && admin.planType !== 'FREE' ? admin.planType : 'PRO',
@@ -134,7 +131,7 @@ const SuperAdminDashboard = () => {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px] gap-3 text-slate-500">
+      <div className="flex items-center justify-center min-h-[400px] gap-3 text-slate-500 dark:text-slate-400">
         <RefreshCw size={20} className="animate-spin" />
         <span className="font-bold">Loading system data...</span>
       </div>
@@ -169,17 +166,17 @@ const SuperAdminDashboard = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-black text-slate-800 flex items-center gap-2">
-            <Globe className="text-indigo-600" /> System Dashboard
+          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <Globe className="text-indigo-600 dark:text-indigo-400" /> System Dashboard
           </h1>
-          <p className="text-slate-500 text-sm mt-0.5">
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5">
             All munshiPro instances — real-time monitoring
           </p>
         </div>
         <button
           onClick={loadData}
-          className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200
-                     rounded-xl text-sm font-bold text-slate-600 transition-colors"
+          className="flex items-center gap-2 px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800
+                     rounded-xl text-sm font-bold text-slate-600 dark:text-slate-300 transition-colors"
         >
           <RefreshCw size={14} /> Refresh
         </button>
@@ -196,7 +193,7 @@ const SuperAdminDashboard = () => {
       {/* GST Summary Cards */}
       {gstSummary && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <StatCard label="Platform Sales"     value={fmtK(gstSummary.platformTotals?.sales)}   icon={TrendingUp}  color="green"  sub={`${prevMonth()} month`} />
+          <StatCard label="Platform Sales"     value={fmtK(gstSummary.platformTotals?.sales)}   icon={TrendingUp}  color="green"  sub={`${previousMonth()} month`} />
           <StatCard label="Total GST"          value={fmtK(gstSummary.platformTotals?.tax)}     icon={IndianRupee} color="amber"  sub="CGST + SGST + IGST" />
           <StatCard label="Total Invoices"     value={(gstSummary.platformTotals?.invoices || 0).toLocaleString('en-IN')} icon={Receipt} color="purple" sub="Across all shops" />
           <StatCard label="Active GST Filers"  value={gstSummary.adminsWithData || 0}           icon={Building2}   color="indigo" sub={`of ${gstSummary.adminCount || 0} total`} />
@@ -204,7 +201,7 @@ const SuperAdminDashboard = () => {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-slate-200 overflow-x-auto hide-scrollbar">
+      <div className="flex gap-2 border-b border-slate-200 dark:border-slate-700 overflow-x-auto hide-scrollbar">
         {[
           { key: 'overview', label: 'Sales Overview', icon: BarChart3 },
           { key: 'tenants',  label: 'Tenants & Plans',icon: Users },
@@ -216,8 +213,8 @@ const SuperAdminDashboard = () => {
             onClick={() => setActiveTab(t.key)}
             className={`flex items-center gap-2 px-4 py-2.5 text-sm font-bold border-b-2 transition-all whitespace-nowrap ${
               activeTab === t.key
-                ? 'border-indigo-600 text-indigo-600'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
+                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700'
             }`}
           >
             <t.icon size={14} /> {t.label}
@@ -227,19 +224,19 @@ const SuperAdminDashboard = () => {
 
       {/* ── TENANTS & PLANS TAB (NEW) ── */}
       {activeTab === 'tenants' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-          <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-            <h3 className="font-black text-slate-700 flex items-center gap-2">
-              <Users size={16} className="text-indigo-600"/> Registered Stores & Entitlements
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm">
+          <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between">
+            <h3 className="font-black text-slate-700 dark:text-slate-200 flex items-center gap-2">
+              <Users size={16} className="text-indigo-600 dark:text-indigo-400"/> Registered Stores & Entitlements
             </h3>
-            <span className="bg-indigo-100 text-indigo-700 text-xs font-black px-2.5 py-1 rounded-full">
+            <span className="bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 text-xs font-black px-2.5 py-1 rounded-full">
               {admins.length} Total
             </span>
           </div>
           
           <div className="overflow-x-auto">
             <table className="w-full text-left">
-              <thead className="bg-slate-50 text-xs font-black text-slate-500 uppercase tracking-wider">
+              <thead className="bg-slate-50 dark:bg-slate-800/50 text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 <tr>
                   <th className="px-5 py-3">Store Details</th>
                   <th className="px-5 py-3">Plan Type</th>
@@ -248,7 +245,7 @@ const SuperAdminDashboard = () => {
                   <th className="px-5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {admins.map((admin) => {
                   const isExpired = admin.subscriptionExpiresAt && new Date(admin.subscriptionExpiresAt) < new Date();
                   const isBlocked = !admin.isSubscriptionActive;
@@ -256,12 +253,12 @@ const SuperAdminDashboard = () => {
                   return (
                     <tr key={admin.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-5 py-3">
-                        <p className="font-bold text-slate-800">{admin.firmName || 'Unnamed Store'}</p>
-                        <p className="text-xs text-slate-500 font-mono mt-0.5">{admin.mobile}</p>
+                        <p className="font-bold text-slate-800 dark:text-slate-100">{admin.firmName || 'Unnamed Store'}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">{admin.mobile}</p>
                       </td>
                       <td className="px-5 py-3">
                         <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ${
-                          admin.planType === 'FREE' ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-700'
+                          admin.planType === 'FREE' ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300' : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400'
                         }`}>
                           {admin.planType || 'FREE'}
                         </span>
@@ -269,7 +266,7 @@ const SuperAdminDashboard = () => {
                       <td className="px-5 py-3">
                         {admin.subscriptionExpiresAt ? (
                           <div className="flex flex-col">
-                            <span className={`text-sm font-bold ${isExpired ? 'text-red-600' : 'text-slate-700'}`}>
+                            <span className={`text-sm font-bold ${isExpired ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-slate-200'}`}>
                               {new Date(admin.subscriptionExpiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                             </span>
                             {isExpired && <span className="text-[9px] text-red-500 font-bold uppercase mt-0.5">Expired</span>}
@@ -283,8 +280,8 @@ const SuperAdminDashboard = () => {
                           onClick={() => handleToggleStatus(admin.id, admin.isSubscriptionActive)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
                             isBlocked 
-                              ? 'bg-red-50 border-red-200 text-red-600 hover:bg-red-100' 
-                              : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                              ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30' 
+                              : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/30'
                           }`}
                         >
                           {isBlocked ? <><Ban size={14}/> Blocked</> : <><CheckCircle size={14}/> Active</>}
@@ -293,7 +290,7 @@ const SuperAdminDashboard = () => {
                       <td className="px-5 py-3 text-right">
                         <button 
                           onClick={() => openUpgradeModal(admin)}
-                          className="inline-flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
+                          className="inline-flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-900/20 hover:bg-indigo-100 dark:hover:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
                         >
                           <Edit size={14}/> Upgrade
                         </button>
@@ -304,7 +301,7 @@ const SuperAdminDashboard = () => {
               </tbody>
             </table>
             {admins.length === 0 && (
-              <div className="p-8 text-center text-slate-500 font-medium">
+              <div className="p-8 text-center text-slate-500 dark:text-slate-400 font-medium">
                 No store admins found.
               </div>
             )}
@@ -316,9 +313,9 @@ const SuperAdminDashboard = () => {
       {activeTab === 'overview' && shopChartData.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5">
-            <h3 className="font-black text-slate-700 mb-4 flex items-center gap-2">
-              <BarChart3 size={16} className="text-indigo-600" /> Top Shops by Sales
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5">
+            <h3 className="font-black text-slate-700 dark:text-slate-200 mb-4 flex items-center gap-2">
+              <BarChart3 size={16} className="text-indigo-600 dark:text-indigo-400" /> Top Shops by Sales
             </h3>
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={shopChartData} margin={{ top: 0, right: 10, left: 0, bottom: 30 }}>
@@ -335,9 +332,9 @@ const SuperAdminDashboard = () => {
             </ResponsiveContainer>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5">
-            <h3 className="font-black text-slate-700 mb-4 flex items-center gap-2">
-              <Globe size={16} className="text-teal-600" /> Shop Distribution by State
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5">
+            <h3 className="font-black text-slate-700 dark:text-slate-200 mb-4 flex items-center gap-2">
+              <Globe size={16} className="text-teal-600 dark:text-teal-400" /> Shop Distribution by State
             </h3>
             {pieData.length > 0 ? (
               <ResponsiveContainer width="100%" height={240}>
@@ -363,28 +360,28 @@ const SuperAdminDashboard = () => {
 
       {/* GST Tab */}
       {activeTab === 'gst' && gstSummary && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-            <h3 className="font-black text-slate-700">GST Summary — {prevMonth()}</h3>
-            <span className="text-xs text-slate-500 font-bold">{gstSummary.adminsWithData} shops with data</span>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between">
+            <h3 className="font-black text-slate-700 dark:text-slate-200">GST Summary — {previousMonth()}</h3>
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-bold">{gstSummary.adminsWithData} shops with data</span>
           </div>
 
-          <div className="grid grid-cols-3 divide-x divide-slate-100 bg-indigo-50/50">
+          <div className="grid grid-cols-3 divide-x divide-slate-100 dark:divide-slate-800 bg-indigo-50/50">
             {[
               { label: 'Total Taxable', val: gstSummary.platformTotals?.taxable },
               { label: 'CGST + SGST',  val: (gstSummary.platformTotals?.cgst || 0) + (gstSummary.platformTotals?.sgst || 0) },
               { label: 'IGST',         val: gstSummary.platformTotals?.igst },
             ].map((item, i) => (
               <div key={i} className="px-5 py-4 text-center">
-                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">{item.label}</p>
-                <p className="text-xl font-black text-slate-800 mt-1">{fmt(item.val)}</p>
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{item.label}</p>
+                <p className="text-xl font-black text-slate-800 dark:text-slate-100 mt-1">{fmt(item.val)}</p>
               </div>
             ))}
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full">
-              <thead className="bg-slate-50 text-xs font-black text-slate-500 uppercase">
+              <thead className="bg-slate-50 dark:bg-slate-800/50 text-xs font-black text-slate-500 dark:text-slate-400 uppercase">
                 <tr>
                   <th className="px-4 py-3 text-left">Shop</th>
                   <th className="px-4 py-3 text-left">GSTIN</th>
@@ -393,17 +390,17 @@ const SuperAdminDashboard = () => {
                   <th className="px-4 py-3 text-right">Tax</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-50">
+              <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
                 {(gstSummary.adminSummaries || [])
                   .filter(s => s.invoiceCount > 0)
                   .sort((a, b) => b.totalSales - a.totalSales)
                   .map((s, i) => (
-                    <tr key={i} className={`hover:bg-slate-50 transition-colors ${i % 2 === 0 ? '' : 'bg-slate-50/50'}`}>
-                      <td className="px-4 py-3 font-bold text-slate-800 text-sm">{s.firmName || 'Unknown'}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-500">{s.gstin || '—'}</td>
-                      <td className="px-4 py-3 text-right text-sm text-slate-600">{s.invoiceCount}</td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-800 text-sm">{fmt(s.totalSales)}</td>
-                      <td className="px-4 py-3 text-right text-sm text-amber-700">{fmt(s.totalTax)}</td>
+                    <tr key={i} className={`hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors ${i % 2 === 0 ? '' : 'bg-slate-50/50'}`}>
+                      <td className="px-4 py-3 font-bold text-slate-800 dark:text-slate-100 text-sm">{s.firmName || 'Unknown'}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400">{s.gstin || '—'}</td>
+                      <td className="px-4 py-3 text-right text-sm text-slate-600 dark:text-slate-300">{s.invoiceCount}</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-800 dark:text-slate-100 text-sm">{fmt(s.totalSales)}</td>
+                      <td className="px-4 py-3 text-right text-sm text-amber-700 dark:text-amber-400">{fmt(s.totalTax)}</td>
                     </tr>
                   ))}
               </tbody>
@@ -414,32 +411,32 @@ const SuperAdminDashboard = () => {
 
       {/* Shops Tab */}
       {activeTab === 'shops' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <h3 className="font-black text-slate-700 mb-4 flex items-center gap-2">
-            <TrendingUp size={16} className="text-green-600" /> Growth Insights
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5">
+          <h3 className="font-black text-slate-700 dark:text-slate-200 mb-4 flex items-center gap-2">
+            <TrendingUp size={16} className="text-green-600 dark:text-green-400" /> Growth Insights
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
-            <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-center">
-              <p className="text-2xl font-black text-green-700">{stats?.newShopsToday || 0}</p>
-              <p className="text-xs font-bold text-green-600 mt-1">Aaj naye dukandaar</p>
+            <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-xl p-4 text-center">
+              <p className="text-2xl font-black text-green-700 dark:text-green-400">{stats?.newShopsToday || 0}</p>
+              <p className="text-xs font-bold text-green-600 dark:text-green-400 mt-1">Aaj naye dukandaar</p>
             </div>
-            <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 text-center">
-              <p className="text-2xl font-black text-indigo-700">
+            <div className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 text-center">
+              <p className="text-2xl font-black text-indigo-700 dark:text-indigo-400">
                 {stats?.totalShops ? `${Math.round((stats.activeShops / stats.totalShops) * 100)}%` : '0%'}
               </p>
-              <p className="text-xs font-bold text-indigo-600 mt-1">Active retention rate</p>
+              <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mt-1">Active retention rate</p>
             </div>
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
-              <p className="text-2xl font-black text-amber-700">{stats?.expiredShops || 0}</p>
-              <p className="text-xs font-bold text-amber-600 mt-1">Renewal needed</p>
+            <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4 text-center">
+              <p className="text-2xl font-black text-amber-700 dark:text-amber-400">{stats?.expiredShops || 0}</p>
+              <p className="text-xs font-bold text-amber-600 dark:text-amber-400 mt-1">Renewal needed</p>
             </div>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-            <h4 className="font-bold text-slate-700 text-sm mb-2 flex items-center gap-2">
+          <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+            <h4 className="font-bold text-slate-700 dark:text-slate-200 text-sm mb-2 flex items-center gap-2">
               <AlertTriangle size={14} className="text-amber-500" /> Action Items
             </h4>
-            <div className="space-y-2 text-sm text-slate-600">
+            <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
               {(stats?.expiredShops || 0) > 0 && (
                 <p>• {stats.expiredShops} shops ko subscription renewal ki zaroorat hai</p>
               )}
@@ -458,7 +455,7 @@ const SuperAdminDashboard = () => {
       )}
 
       {activeTab === 'overview' && shopChartData.length === 0 && (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-300
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700
                         flex flex-col items-center justify-center py-16 gap-3">
           <BarChart3 size={40} className="text-slate-200" />
           <p className="text-slate-400 font-medium">Abhi koi GST data nahi hai</p>
@@ -469,9 +466,9 @@ const SuperAdminDashboard = () => {
       {/* ── MANUAL UPGRADE MODAL ── */}
       {showUpgradeModal && selectedAdmin && (
         <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-              <h3 className="font-black text-slate-800 flex items-center gap-2">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col">
+            <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
+              <h3 className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
                 <Crown className="text-amber-500" size={18}/> Manual Upgrade
               </h3>
               <button onClick={() => setShowUpgradeModal(false)} className="text-slate-400 hover:text-red-500">
@@ -482,15 +479,15 @@ const SuperAdminDashboard = () => {
             <form onSubmit={handleManualUpgrade} className="p-5 space-y-4">
               <div>
                 <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-0.5">Store Name</p>
-                <p className="font-bold text-slate-800">{selectedAdmin.firmName || 'Unnamed Store'}</p>
+                <p className="font-bold text-slate-800 dark:text-slate-100">{selectedAdmin.firmName || 'Unnamed Store'}</p>
               </div>
               
               <div>
-                <label className="text-sm font-bold text-slate-700 block mb-1.5">Plan Type</label>
+                <label className="text-sm font-bold text-slate-700 dark:text-slate-200 block mb-1.5">Plan Type</label>
                 <select 
                   value={upgradeData.planType} 
                   onChange={e => setUpgradeData({...upgradeData, planType: e.target.value})}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-700"
+                  className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-700 dark:text-slate-200"
                 >
                   <option value="FREE">Free Trial (Limited)</option>
                   <option value="MONTHLY">Monthly Pro</option>
@@ -499,13 +496,13 @@ const SuperAdminDashboard = () => {
               </div>
               
               <div>
-                <label className="text-sm font-bold text-slate-700 block mb-1.5">New Expiry Date</label>
+                <label className="text-sm font-bold text-slate-700 dark:text-slate-200 block mb-1.5">New Expiry Date</label>
                 <input 
                   type="date" 
                   required
                   value={upgradeData.expiryDate} 
                   onChange={e => setUpgradeData({...upgradeData, expiryDate: e.target.value})}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-700"
+                  className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-700 dark:text-slate-200"
                 />
               </div>
 

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api   from '../api/axiosConfig';
+import { toList } from '../utils/list';
 
 const STATUS_CONFIG = {
   NEW:            { label: 'New',            color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',   dot: '#3b82f6' },
@@ -34,7 +35,7 @@ export default function CRM() {
 
   const { data: leads = [], isLoading, refetch } = useQuery({
     queryKey: ['crm-leads', filterStatus],
-    queryFn:  () => api.get('/crm/leads', { params: { status: filterStatus || undefined } }).then(r => r.data),
+    queryFn:  () => api.get('/crm/leads', { params: { status: filterStatus || undefined } }).then(r => toList(r.data)),
     staleTime: 1000 * 60 * 2,
   });
 

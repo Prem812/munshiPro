@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import { useEntitlement } from '../hooks/useEntitlement';
 
 const fmt     = v => `₹${Number(v || 0).toLocaleString('en-IN')}`;
@@ -171,7 +172,7 @@ export default function Subscription() {
 
   const { data: plans = [], isLoading } = useQuery({
     queryKey: ['public-plans'],
-    queryFn:  () => api.get('/plans/public').then(r => r.data),
+    queryFn:  () => api.get('/plans/public').then(r => toList(r.data)),
     staleTime: 300000,
   });
 

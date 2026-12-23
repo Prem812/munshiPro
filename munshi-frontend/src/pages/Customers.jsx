@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { localDate } from '../utils/date';
+import { toList } from '../utils/list';
 import { useDataEvent, EVENTS } from '../api/dataEvents';
 import * as XLSX from 'xlsx';
 
@@ -111,7 +113,7 @@ const Customers = () => {
     else setIsRefreshing(true);
     try {
       const res = await api.get('/customers/admin/all');
-      setCustomers(res.data);
+      setCustomers(toList(res.data, 'customers'));
     } catch {
       if (!bg) toast.error('Customers load fail');
     } finally {
@@ -180,7 +182,7 @@ const Customers = () => {
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Customers');
-    XLSX.writeFile(wb, `customers-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `customers-${localDate()}.xlsx`);
     toast.success('Excel downloaded!');
   };
 

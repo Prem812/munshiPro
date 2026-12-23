@@ -31,20 +31,20 @@ function ScoreBar({ score, risk }) {
   const cfg = RISK_CONFIG[risk] || RISK_CONFIG.LOW;
   return (
     <div className="flex items-center gap-2">
-      <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+      <div className="flex-1 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
         <div className="h-full rounded-full transition-all duration-500"
           style={{ width: `${score}%`, background: cfg.color }}/>
       </div>
-      <span className="text-[11px] font-black text-slate-500 w-7 text-right">{score}</span>
+      <span className="text-[11px] font-black text-slate-500 dark:text-slate-400 w-7 text-right">{score}</span>
     </div>
   );
 }
 
 function StatCard({ label, value, color, icon: Icon }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{label}</span>
+        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{label}</span>
         {Icon && <Icon size={14} className="text-slate-400"/>}
       </div>
       <div className="text-2xl font-black" style={{ color }}>{value}</div>
@@ -80,15 +80,15 @@ export default function SuperAdminChurn() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-black text-slate-800 flex items-center gap-2">
+          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
             <TrendingDown className="text-red-500"/> Churn Prediction
           </h1>
-          <p className="text-slate-500 text-sm mt-0.5">
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5">
             ML-based risk scores — identify at-risk admins before they leave
           </p>
         </div>
         <button onClick={() => refetch()}
-          className="p-2 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-600 transition-colors">
+          className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-400 hover:text-slate-600 transition-colors">
           <RefreshCw size={18}/>
         </button>
       </div>
@@ -102,8 +102,8 @@ export default function SuperAdminChurn() {
       </div>
 
       {/* Visual risk breakdown */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5">
-        <p className="text-xs font-black text-slate-500 uppercase tracking-wider mb-3">Risk distribution</p>
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
+        <p className="text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">Risk distribution</p>
         <div className="flex gap-0 rounded-xl overflow-hidden h-6">
           {['CRITICAL','HIGH','MEDIUM','LOW'].map(r => {
             const count = summary[r.toLowerCase()] || 0;
@@ -125,7 +125,7 @@ export default function SuperAdminChurn() {
             return (
               <div key={r} className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full" style={{ background: cfg.color }}/>
-                <span className="text-xs text-slate-500">{cfg.label}: {summary[r.toLowerCase()] || 0}</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">{cfg.label}: {summary[r.toLowerCase()] || 0}</span>
               </div>
             );
           })}
@@ -138,13 +138,13 @@ export default function SuperAdminChurn() {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
           <input type="text" placeholder="Search firm, name, mobile..."
             value={search} onChange={e => setSearch(e.target.value)}
-            className="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-sm outline-none focus:border-blue-400"/>
+            className="w-full pl-8 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-blue-400"/>
         </div>
-        <div className="flex bg-slate-100 p-1 rounded-xl gap-1">
+        <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl gap-1">
           {['ALL','CRITICAL','HIGH','MEDIUM','LOW'].map(r => (
             <button key={r} onClick={() => setRiskFilter(r)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all
-                ${riskFilter === r ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+                ${riskFilter === r ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'}`}>
               {r}
             </button>
           ))}
@@ -158,9 +158,9 @@ export default function SuperAdminChurn() {
           <p className="text-slate-400 text-sm mt-3">Scoring admins...</p>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="text-center py-16 bg-white border border-slate-200 rounded-2xl">
+        <div className="text-center py-16 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl">
           <ShieldCheck size={40} className="mx-auto text-green-200 mb-3"/>
-          <p className="text-slate-500 font-medium">No admins match this filter</p>
+          <p className="text-slate-500 dark:text-slate-400 font-medium">No admins match this filter</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -170,8 +170,8 @@ export default function SuperAdminChurn() {
             return (
               <div key={admin.id}
                 style={{ borderColor: isOpen ? cfg.border : undefined }}
-                className={`bg-white border rounded-2xl transition-all overflow-hidden
-                  ${isOpen ? 'border-2' : 'border border-slate-200'}`}>
+                className={`bg-white dark:bg-slate-900 border rounded-2xl transition-all overflow-hidden
+                  ${isOpen ? 'border-2' : 'border border-slate-200 dark:border-slate-700'}`}>
                 {/* Row */}
                 <button className="w-full flex items-center gap-4 p-4 text-left"
                   onClick={() => setExpanded(isOpen ? null : admin.id)}>
@@ -183,7 +183,7 @@ export default function SuperAdminChurn() {
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="font-black text-slate-800 text-sm truncate">{admin.firmName || admin.name || 'Unknown'}</p>
+                      <p className="font-black text-slate-800 dark:text-slate-100 text-sm truncate">{admin.firmName || admin.name || 'Unknown'}</p>
                       <RiskBadge risk={admin.risk}/>
                     </div>
                     <p className="text-xs text-slate-400 mt-0.5">
@@ -201,22 +201,22 @@ export default function SuperAdminChurn() {
 
                 {/* Expanded details */}
                 {isOpen && (
-                  <div className="px-4 pb-4 border-t border-slate-100">
+                  <div className="px-4 pb-4 border-t border-slate-100 dark:border-slate-700">
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3 mb-3">
-                      <div className="bg-slate-50 rounded-xl p-3 text-center">
-                        <p className="text-lg font-black text-slate-800">{admin.billsThisMonth}</p>
+                      <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 text-center">
+                        <p className="text-lg font-black text-slate-800 dark:text-slate-100">{admin.billsThisMonth}</p>
                         <p className="text-[10px] text-slate-400">Bills this month</p>
                       </div>
-                      <div className="bg-slate-50 rounded-xl p-3 text-center">
-                        <p className="text-lg font-black text-slate-800">{admin.billsPrevMonth}</p>
+                      <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 text-center">
+                        <p className="text-lg font-black text-slate-800 dark:text-slate-100">{admin.billsPrevMonth}</p>
                         <p className="text-[10px] text-slate-400">Bills prev month</p>
                       </div>
-                      <div className="bg-slate-50 rounded-xl p-3 text-center">
-                        <p className="text-lg font-black text-slate-800">{admin.totalBills}</p>
+                      <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 text-center">
+                        <p className="text-lg font-black text-slate-800 dark:text-slate-100">{admin.totalBills}</p>
                         <p className="text-[10px] text-slate-400">Total bills ever</p>
                       </div>
-                      <div className="bg-slate-50 rounded-xl p-3 text-center">
-                        <p className={`text-lg font-black ${admin.daysToExpiry !== null && admin.daysToExpiry < 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                      <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 text-center">
+                        <p className={`text-lg font-black ${admin.daysToExpiry !== null && admin.daysToExpiry < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-800 dark:text-slate-100'}`}>
                           {admin.daysToExpiry !== null ? (admin.daysToExpiry < 0 ? 'Expired' : `${admin.daysToExpiry}d`) : '—'}
                         </p>
                         <p className="text-[10px] text-slate-400">Plan expiry</p>
@@ -226,7 +226,7 @@ export default function SuperAdminChurn() {
                     {/* Risk reasons */}
                     {admin.reasons.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mb-3">
-                        <span className="text-xs font-bold text-slate-500">Risk factors:</span>
+                        <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Risk factors:</span>
                         {admin.reasons.map((r, i) => (
                           <span key={i} style={{ background: cfg.bg, color: cfg.color }}
                             className="text-[11px] font-bold px-2 py-0.5 rounded-full">
@@ -240,18 +240,18 @@ export default function SuperAdminChurn() {
                     <div className="flex gap-2">
                       {admin.mobile && (
                         <a href={`tel:${admin.mobile}`}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200 transition-colors">
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors">
                           <Phone size={12}/> Call
                         </a>
                       )}
                       {admin.email && (
                         <a href={`mailto:${admin.email}`}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200 transition-colors">
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors">
                           <Mail size={12}/> Email
                         </a>
                       )}
                       <a href={`https://wa.me/91${admin.mobile?.replace(/\D/g,'')}`} target="_blank" rel="noreferrer"
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition-colors">
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-colors">
                         WhatsApp
                       </a>
                       <span className="ml-auto text-[10px] text-slate-400 self-center">

@@ -8,7 +8,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType:   'autoUpdate',
+      injectRegister: null, // registered in src/main.jsx
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         runtimeCaching: [
@@ -48,13 +49,13 @@ export default defineConfig({
         orientation:      'portrait',
         icons: [
           {
-            src:     '/logo.png',
+            src:     'icon-192.png',
             sizes:   '192x192',
             type:    'image/png',
             purpose: 'any',
           },
           {
-            src:     '/logo.png',
+            src:     'icon-512.png',
             sizes:   '512x512',
             type:    'image/png',
             purpose: 'any maskable',

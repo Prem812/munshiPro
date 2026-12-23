@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { toList } from '../utils/list';
 import * as XLSX from 'xlsx';
 
 // ── Tiny EAN barcode SVG renderer ────────────────────────────────────────────
@@ -76,9 +77,10 @@ const Inventory = () => {
     setIsLoading(true);
     try {
       const res = await api.get('/products');
-      setProducts(res.data);
+      const list = toList(res.data, 'products');
+      setProducts(list);
       const locs = [];
-      res.data.forEach(p => p.locations?.forEach(pl => {
+      list.forEach(p => p.locations?.forEach(pl => {
         if (pl.location && !locs.find(l => l.id === pl.location.id)) locs.push(pl.location);
       }));
       setAvailableLocations(locs);
@@ -104,7 +106,7 @@ const Inventory = () => {
     setLedgerData([]);
     try {
       const res = await api.get(`/products/${productId}/ledger`);
-      setLedgerData(res.data);
+      setLedgerData(toList(res.data, 'movements'));
     } catch { toast.error('Failed to fetch stock history'); }
     finally { setLedgerLoading(false); }
   };
@@ -130,7 +132,7 @@ const Inventory = () => {
       name: product.name, brand: product.brand||'', sku: product.sku||'',
       hsnCode: product.hsnCode||'', unit: product.unit,
       purchasePrice: product.purchasePrice||'', basePrice: product.basePrice||'',
-      gstRate: product.gstRate||'18', minQuantity: product.minQuantity||'0',
+      gstRate: String(product.gstRate ?? '18'), minQuantity: product.minQuantity||'0',
       maxQuantity: product.maxQuantity||'0'
     });
     setLocations(product.locations?.length
@@ -192,7 +194,7 @@ const Inventory = () => {
           name: r['Product Name'], brand: r['Brand'], sku: r['SKU'],
           hsnCode: r['HSN Code'], unit: r['Unit']||'PCS',
           purchasePrice: r['Purchase Price']||0, basePrice: r['Base Price']||0,
-          gstRate: r['GST %']||18, stock: r['Total Stock']||0, minQuantity: r['Min Stock']||0, maxQuantity:0
+          gstRate: Number(r['GST %'] ?? 18), stock: r['Total Stock']||0, minQuantity: r['Min Stock']||0, maxQuantity:0
         })).filter(r => r.name);
         if (!formatted.length) { toast.error('Empty or wrong format'); return; }
         toast.loading(`Importing ${formatted.length} products...`, { id:'imp' });

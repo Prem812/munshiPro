@@ -1,6 +1,6 @@
 // src/components/SuperAdminLayout.jsx
 import React, { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Store, LifeBuoy, Settings,
   LogOut, Package2, Clock, Shield, FileText,
@@ -8,6 +8,8 @@ import {
   TrendingDown, Bot, Palette, Menu, X, Moon, Sun,
 } from 'lucide-react';
 import api from '../api/axiosConfig';
+import ErrorBoundary from './ErrorBoundary';
+import { clearSession, getToken, getUser, homePath } from '../utils/session';
 import { useDarkMode } from '../hooks/useDarkMode';
 
 const SA_ROLE_PERMISSIONS = {
@@ -38,9 +40,10 @@ const ALL_NAV = [
 export default function SuperAdminLayout() {
   const navigate           = useNavigate();
   const { isDark, toggle } = useDarkMode();
+  const { pathname }       = useLocation();
   const [sideOpen, setSideOpen] = useState(false);
 
-  const user     = JSON.parse(localStorage.getItem('munshi_user') || '{}');
+  const user     = getUser();
   const saRole   = user.saRole || 'SA_OWNER';
   const perms    = SA_ROLE_PERMISSIONS[saRole] || SA_ROLE_PERMISSIONS['SA_OWNER'];
   const roleInfo = SA_ROLE_PERMISSIONS[saRole] || { label: 'Owner' };
@@ -49,12 +52,17 @@ export default function SuperAdminLayout() {
 
   const handleLogout = async () => {
     try { await api.post('/auth/logout'); } catch {}
-    localStorage.removeItem('munshi_token');
-    localStorage.removeItem('munshi_user');
+    clearSession();
     navigate('/');
   };
 
-  const SideContent = ({ onNav }) => (
+  // The server checks every request too; this only keeps people off pages that are not theirs
+  if (!getToken() || user.role !== 'SUPERADMIN') return <Navigate to={getToken() ? homePath(user) : '/'} replace/>;
+  const current = ALL_NAV.find(item => item.path === pathname);
+  if (current?.perm && !perms[current.perm]) return <Navigate to="/superadmin" replace/>;
+
+  // Called as a function, not <SideContent/>: as a component it would remount on every render
+  const sideContent = (onNav) => (
     <>
       {/* Logo */}
       <div className="h-14 flex items-center justify-between px-5 border-b border-slate-800">
@@ -122,7 +130,7 @@ export default function SuperAdminLayout() {
 
       {/* Desktop sidebar */}
       <aside className="hidden sm:flex w-56 bg-slate-900 flex-col flex-shrink-0">
-        <SideContent onNav={() => {}}/>
+        {sideContent(undefined)}
       </aside>
 
       {/* Mobile overlay sidebar */}
@@ -130,7 +138,7 @@ export default function SuperAdminLayout() {
         <div className="fixed inset-0 z-40 sm:hidden" onClick={() => setSideOpen(false)}>
           <div className="absolute inset-0 bg-black/60"/>
           <aside className="absolute left-0 top-0 bottom-0 w-56 bg-slate-900 flex flex-col" onClick={e => e.stopPropagation()}>
-            <SideContent onNav={() => setSideOpen(false)}/>
+            {sideContent(() => setSideOpen(false))}
           </aside>
         </div>
       )}
@@ -151,7 +159,7 @@ export default function SuperAdminLayout() {
 
         <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           <div className="max-w-6xl mx-auto">
-            <Outlet/>
+            <ErrorBoundary key={pathname}><Outlet/></ErrorBoundary>
           </div>
         </main>
       </div>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery }        from '@tanstack/react-query';
 import { Shield, Search, RefreshCw, Download, Filter } from 'lucide-react';
 import api from '../api/axiosConfig';
+import { localDate } from '../utils/date';
 
 const ACTION_COLORS = {
   LOGIN:             'bg-blue-100   text-blue-700   dark:bg-blue-900/30   dark:text-blue-400',
@@ -19,8 +20,8 @@ const fmtDate = d => d
   : '—';
 
 export default function AuditLogs() {
-  const today      = new Date().toISOString().split('T')[0];
-  const weekAgo    = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const today      = localDate();
+  const weekAgo    = localDate(new Date(new Date().getTime() - 7 * 86400000));
 
   const [fromDate,   setFromDate]   = useState(weekAgo);
   const [toDate,     setToDate]     = useState(today);
