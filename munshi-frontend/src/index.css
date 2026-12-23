@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* ─── Tailwind v4 Dark Mode (class-based) ─────────────────────────────────── */
+/* This is REQUIRED in v4 — darkMode:'class' in tailwind.config.js is ignored  */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ─── Custom scrollbar ────────────────────────────────────────────────────── */
+.custom-scrollbar::-webkit-scrollbar       { width: 4px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: #475569; border-radius: 2px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+/* ─── Prevent text selection on buttons ──────────────────────────────────── */
+button { -webkit-tap-highlight-color: transparent; }
+
+/* ─── Smooth transitions for dark mode ───────────────────────────────────── */
+*, *::before, *::after {
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+/* ─── Prevent transition on page load ────────────────────────────────────── */
+.no-transition, .no-transition * {
+  transition: none !important;
+}
+
+/* ─── Print styles ────────────────────────────────────────────────────────── */
+@media print {
+  .no-print  { display: none !important; }
+  .sidebar   { display: none !important; }
+  body       { background: white !important; }
+}
