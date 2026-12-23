@@ -3,6 +3,8 @@ import { Truck, Plus, Save, Search, X, Trash2, Edit2, Box, Eye, CreditCard, Exte
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
+import PurchaseForm from '../components/PurchaseForm';
+import PurchaseReturn from '../components/PurchaseReturn';
 
 const Purchases = () => {
   const [purchases, setPurchases] = useState([]);
@@ -57,7 +59,7 @@ const Purchases = () => {
       else await api.post('/purchases/suppliers', newSupplier);
       toast.success("Supplier saved!");
       setShowSupplierModal(false); fetchData();
-    } catch (e) { toast.error("Error saving supplier"); }
+    } catch (e) { toast.error(e.response?.data?.message || "Error saving supplier"); }
   };
 
   const openLedger = async (supplierId) => {
@@ -79,11 +81,6 @@ const Purchases = () => {
   };
 
   // 🔥 BILLING & INWARDING 🔥
-  const addItemToBill = (prod) => {
-    if(billForm.items.find(i => i.productId === prod.id)) return toast.error("Item already added!");
-    setBillForm({...billForm, items: [...billForm.items, { productId: prod.id, name: prod.name, quantity: 1, rate: prod.purchasePrice || 0 }]});
-  };
-
   const inwardBatch = (batchId) => {
     const items = pendingBatches[batchId];
     const orderIds = items.map(i => i.id);
@@ -99,27 +96,13 @@ const Purchases = () => {
     setShowAddModal(true);
   };
 
-  const submitPurchase = async () => {
-    if(!billForm.invoiceNumber || !billForm.supplierId || billForm.items.length === 0) return toast.error("Fill required fields!");
-    const totalAmount = billForm.items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
-    try {
-      if (billForm.id) {
-        await api.put(`/purchases/${billForm.id}`, { ...billForm, totalAmount });
-      } else {
-        await api.post('/purchases', { ...billForm, totalAmount });
-      }
-      toast.success("Bill Saved & Stock Inwarded!");
-      setShowAddModal(false); fetchData();
-    } catch (e) { toast.error("Failed to save purchase"); }
-  };
-
   const handleDeleteBill = async (id) => {
     if(!window.confirm("Delete this bill? Reverted stock will be permanently removed.")) return;
     try {
       await api.delete(`/purchases/${id}`);
       toast.success("Purchase bill deleted!");
       fetchData();
-    } catch(e) { toast.error("Failed to delete bill"); }
+    } catch(e) { toast.error(e.response?.data?.message || "Failed to delete bill", { duration: 6000 }); }
   };
 
   return (
@@ -159,6 +142,7 @@ const Purchases = () => {
                 <h3 className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1 transition-colors">{s.name} <ExternalLink size={12} className="text-slate-400 dark:text-slate-600 opacity-0 group-hover:opacity-100 transition-opacity"/></h3>
                 <button onClick={(e) => {e.stopPropagation(); setNewSupplier(s); setShowSupplierModal(true);}} className="text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 p-1 bg-blue-50 dark:bg-blue-900/30 rounded transition-colors"><Edit2 size={12}/></button>
               </div>
+              {s.balance > 0 && <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-1">Dena hai ₹{s.balance.toLocaleString('en-IN')}</p>}
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 transition-colors">{s.mobile} {s.email && `| ${s.email}`}</p>
             </div>
           ))}
@@ -181,6 +165,7 @@ const Purchases = () => {
                     <td className="p-4 flex justify-center gap-2">
                       {/* 🔥 View Bill Button 🔥 */}
                       <button onClick={() => setViewBill(p)} className="text-indigo-500 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 p-1.5 rounded transition-colors"><Eye size={16}/></button>
+                      <button onClick={() => { setBillForm({ ...p, orderListIds: [] }); setShowAddModal(true); }} aria-label="Bill badlein" className="text-blue-500 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 p-1.5 rounded transition-colors"><Edit2 size={16}/></button>
                       <button onClick={() => handleDeleteBill(p.id)} className="text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 p-1.5 rounded transition-colors"><Trash2 size={16}/></button>
                     </td>
                   </tr>
@@ -213,7 +198,7 @@ const Purchases = () => {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 transition-colors">
                   {viewBill.items.map(item => (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
-                      <td className="p-3 font-bold text-slate-700 dark:text-slate-200 transition-colors">{item.product?.name || 'Unknown Item'}</td>
+                      <td className="p-3 font-bold text-slate-700 dark:text-slate-200 transition-colors">{item.product?.name || 'Unknown Item'}{(item.batchNo || item.expiryDate || item.returnedQty > 0) && <p className="text-xs font-normal text-slate-500 dark:text-slate-400">{[item.batchNo && `Batch ${item.batchNo}`, item.expiryDate && `Exp ${item.expiryDate.slice(0, 10)}`, item.returnedQty > 0 && `${item.returnedQty} wapas`].filter(Boolean).join(' · ')}</p>}</td>
                       <td className="p-3 text-center text-slate-800 dark:text-slate-300 transition-colors">{item.quantity}</td>
                       <td className="p-3 text-right text-slate-800 dark:text-slate-300 transition-colors">₹{item.rate.toFixed(2)}</td>
                       <td className="p-3 text-right font-bold text-emerald-600 dark:text-emerald-400 transition-colors">₹{item.total.toFixed(2)}</td>
@@ -225,6 +210,7 @@ const Purchases = () => {
                 <p className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase transition-colors">Grand Total</p>
                 <p className="text-2xl font-black text-slate-800 dark:text-slate-100 transition-colors">₹{viewBill.totalAmount.toFixed(2)}</p>
               </div>
+              <PurchaseReturn bill={viewBill} onDone={() => { setViewBill(null); fetchData(); }}/>
             </div>
           </div>
         </div>
@@ -326,72 +312,7 @@ const Purchases = () => {
         </div>
       )}
 
-      {/* 4. Purchase Bill Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50 transition-colors backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col transition-colors">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50 transition-colors">
-              <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 transition-colors">{billForm.id ? 'Edit Purchase Bill' : 'New Purchase Bill'}</h2>
-              <button onClick={()=>setShowAddModal(false)} className="text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"><X/></button>
-            </div>
-            <div className="p-4 flex-1 overflow-y-auto custom-scrollbar flex flex-col lg:flex-row gap-6">
-              <div className="w-full lg:w-1/3 border-r border-slate-200 dark:border-slate-800 pr-4 transition-colors">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-400 mb-1 block transition-colors">Invoice Number</label>
-                <input type="text" value={billForm.invoiceNumber} placeholder="Bill No." onChange={e=>setBillForm({...billForm, invoiceNumber: e.target.value})} className="w-full p-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded mb-4 font-bold outline-none focus:border-emerald-500 dark:focus:border-emerald-400 transition-colors" />
-                
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-400 mb-1 block transition-colors">Select Supplier</label>
-                <select value={billForm.supplierId} onChange={e=>setBillForm({...billForm, supplierId: e.target.value})} className="w-full p-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded mb-4 outline-none focus:border-emerald-500 dark:focus:border-emerald-400 font-medium transition-colors">
-                  <option value="">-- Choose Supplier --</option>
-                  {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-                
-                <div className="relative mb-3">
-                  <Search size={16} className="absolute left-3 top-3 text-slate-400 dark:text-slate-500 transition-colors"/>
-                  <input type="text" placeholder="Search product to add..." onChange={e=>setSearchProd(e.target.value)} className="w-full pl-9 p-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded text-sm outline-none focus:border-emerald-500 dark:focus:border-emerald-400 transition-colors"/>
-                </div>
-                <div className="h-48 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg p-1 bg-slate-50 dark:bg-slate-800/50 space-y-1 custom-scrollbar transition-colors">
-                  {products.filter(p=>p.name.toLowerCase().includes(searchProd.toLowerCase())).slice(0,10).map(p => (
-                    <div key={p.id} onClick={()=>addItemToBill(p)} className="p-2 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 cursor-pointer hover:border-emerald-400 dark:hover:border-emerald-500 text-xs font-bold rounded flex justify-between shadow-sm transition-colors text-slate-800 dark:text-slate-200">
-                      <span className="truncate pr-2">{p.name}</span>
-                      <span className="text-emerald-600 dark:text-emerald-400 text-lg leading-none">+</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="w-full lg:w-2/3 flex flex-col">
-                <h3 className="font-bold text-slate-700 dark:text-slate-300 mb-3 text-sm border-b border-slate-200 dark:border-slate-800 pb-2 transition-colors">Items in Bill</h3>
-                <div className="space-y-2 flex-1 overflow-y-auto pr-2 custom-scrollbar">
-                  {billForm.items.length === 0 ? <p className="text-sm text-slate-400 dark:text-slate-500 text-center py-10 transition-colors">No items added yet.</p> : billForm.items.map((item, idx) => (
-                    <div key={idx} className="flex gap-3 items-center bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm transition-colors">
-                      <span className="flex-1 font-bold text-sm text-slate-800 dark:text-slate-200 truncate transition-colors">{item.name}</span>
-                      <div className="flex flex-col">
-                        <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase transition-colors">Qty</label>
-                        <input type="number" value={item.quantity} onChange={e=>{const newItems=[...billForm.items]; newItems[idx].quantity=Number(e.target.value); setBillForm({...billForm, items:newItems})}} className="w-16 p-1.5 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded text-sm font-bold outline-none focus:border-emerald-500 dark:focus:border-emerald-400 text-center transition-colors"/>
-                      </div>
-                      <div className="flex flex-col">
-                        <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase transition-colors">Rate (₹)</label>
-                        <input type="number" value={item.rate} onChange={e=>{const newItems=[...billForm.items]; newItems[idx].rate=Number(e.target.value); setBillForm({...billForm, items:newItems})}} className="w-20 p-1.5 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded text-sm font-bold outline-none focus:border-emerald-500 dark:focus:border-emerald-400 text-right transition-colors"/>
-                      </div>
-                      <div className="flex flex-col w-20 text-right">
-                        <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase transition-colors">Total</label>
-                        <span className="font-black text-emerald-700 dark:text-emerald-400 transition-colors">₹{(item.quantity*item.rate).toFixed(2)}</span>
-                      </div>
-                      <button onClick={()=>{const newItems = billForm.items.filter((_, i) => i !== idx); setBillForm({...billForm, items: newItems})}} className="text-red-400 hover:text-red-600 dark:hover:text-red-500 mt-4 p-1 transition-colors"><Trash2 size={16}/></button>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-4 pt-4 border-t border-slate-200 dark:border-emerald-800/50 flex justify-between items-center bg-emerald-50 dark:bg-emerald-900/20 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800/50 transition-colors">
-                  <span className="font-bold text-emerald-800 dark:text-emerald-500 uppercase tracking-wide transition-colors">Total Invoice Value:</span>
-                  <span className="font-black text-2xl text-emerald-700 dark:text-emerald-400 transition-colors">₹{billForm.items.reduce((s,i)=>s+(i.quantity*i.rate),0).toFixed(2)}</span>
-                </div>
-                <button onClick={submitPurchase} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 mt-4 rounded-xl flex justify-center gap-2 transition-colors shadow-md border border-transparent dark:border-emerald-600">
-                  <Save size={18}/> {billForm.orderListIds.length > 0 ? 'Inward Batch & Save Bill' : 'Process Inward Bill'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {showAddModal && <PurchaseForm bill={billForm} suppliers={suppliers} products={products} onClose={() => setShowAddModal(false)} onSaved={() => { setShowAddModal(false); fetchData(); }}/>}
     </div>
   );
 };

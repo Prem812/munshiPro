@@ -1,12 +1,21 @@
 # munshiPro
 
-GST billing SaaS for Indian retail and wholesale shops.
+GST billing aur smart inventory, Indian retail aur wholesale dukaanon ke liye.
 
-| Folder | Status |
+| Folder | Kya hai |
 |---|---|
-| [`munshi-frontend/`](munshi-frontend) | React + Vite app, builds and runs |
-| `munshi-backend/` | **Missing.** The copy this repo was created from had a duplicate of the frontend in this folder. Add the original NestJS + Prisma code here |
+| [`munshi-frontend/`](munshi-frontend) | React + Vite app (web, PWA, Electron) |
+| [`munshi-backend/`](munshi-backend) | NestJS + Prisma + PostgreSQL API |
 
-- [`docs/API-ENDPOINTS.md`](docs/API-ENDPOINTS.md): every endpoint the frontend expects from the backend
-- [`docs/FEATURES-AND-ROADMAP.md`](docs/FEATURES-AND-ROADMAP.md): billing and inventory features, limits and what to add next
-- [`docs/FIXES-2026-12-23.md`](docs/FIXES-2026-12-23.md): what was repaired
+**Chalana:** pehle [backend](munshi-backend/README.md), phir:
+
+```bash
+cd munshi-frontend
+npm install
+echo "VITE_API_URL=http://localhost:3000" > .env
+npm run dev          # http://localhost:5173
+```
+
+- [Features, seemayein, aage kya](docs/FEATURES-AND-ROADMAP.md)
+- [API endpoints](docs/API-ENDPOINTS.md)
+- [Pehle kya repair hua](docs/FIXES-2026-12-23.md)

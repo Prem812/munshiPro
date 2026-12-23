@@ -1,13 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Search, ShoppingCart, User, Receipt, Plus, Minus, Trash2, Tag, FileText, RefreshCcw, Eye, ChevronDown, X, Wallet, Bell, Printer, PauseCircle, PlayCircle, BookOpen, PowerOff, MapPin, ScanLine, Zap, Camera, Package, Crown, CheckCircle2, Scale } from 'lucide-react'; 
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { enqueue } from '../api/offlineStore';
+import { fetchEveryInvoice } from '../api/invoices';
 import InvoicePrint from '../components/InvoicePrint';
 import { checkGstin } from '../utils/gst';
-import { isExpired, daysToExpiry } from '../utils/stockMeta';
+import { isExpired, daysToExpiry, sellableStock } from '../utils/stockMeta';
+import { priceBill } from '../utils/billMath';
+import { newId } from '../utils/id';
+import SerialPicker from '../components/SerialPicker';
 import { localDate } from '../utils/date';
-import { getShopAddress } from '../utils/session';
 import { toList } from '../utils/list';
 import * as XLSX from 'xlsx';
 import BarcodeScanner from '../components/BarcodeScanner';
@@ -88,6 +92,17 @@ const StaticUpiQr = ({ upiId, firmName, amount, note }) => {
   );
 };
 
+const NO_CUSTOMER = { mobile: '', name: '', email: '', firmName: '', gstin: '', address: '', id: null };
+const PAY_LABELS = { CASH: 'Cash', UPI: 'UPI', CARD: 'Card', BANK: 'Bank', CHEQUE: 'Cheque' };
+
+const PRODUCT_PAGE = 500;
+
+/** A saved credit note in the shape InvoicePrint understands */
+const asCreditNote = (c, inv) => ({
+  ...inv, isCreditNote: true, invoiceNumber: c.number, against: inv.invoiceNumber, againstDate: inv.date, payments: [], date: c.date, discount: 0, grossTaxable: c.taxable, totalTaxable: c.taxable, totalCgst: c.cgst, totalSgst: c.sgst, totalIgst: c.igst,
+  roundOff: c.roundOff, grandTotal: c.total, dueReduced: c.dueReduced, refunded: c.refunded, items: c.items.map(i => ({ ...i, id: i.itemId, product: i })),
+});
+
 const Billing = () => {
   const [currentUser, setCurrentUser] = useState(JSON.parse(localStorage.getItem('munshi_user')) || {});
   const [isSyncing, setIsSyncing] = useState(true);
@@ -105,6 +120,20 @@ const Billing = () => {
   const [customer, setCustomer] = useState({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
   const [suggestedCoupons, setSuggestedCoupons] = useState([]);
   const [couponCode, setCouponCode] = useState('');
+  const [split, setSplit] = useState([{ mode: 'CASH', amount: '' }, { mode: 'UPI', amount: '' }]);
+  const [source, setSource] = useState(null);        // { quotationId | challanId | bookingId, label, advance }
+  const [stores, setStores] = useState([]);
+  const [storeId, setStoreId] = useState(() => localStorage.getItem('munshi_store') || '');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [refundMode, setRefundMode] = useState('CASH');
+  const [restock, setRestock] = useState(true);
+  const [returnSerials, setReturnSerials] = useState({});
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Stays the same while this bill is being tried, so a bill that reached the server but whose answer got lost is not made twice
+  const billId = useRef(null);
+  const isOwner = currentUser.role === 'ADMIN';
+  const may = (perm) => isOwner || currentUser.permissions?.[perm] === true;
   const [appliedDiscount, setAppliedDiscount] = useState({ type: 'NONE', amount: 0, code: '' }); 
   const [manualDiscountInput, setManualDiscountInput] = useState('');
   const [manualDiscountType, setManualDiscountType] = useState('FLAT'); 
@@ -140,14 +169,13 @@ const Billing = () => {
   useEffect(() => {
     try { localStorage.setItem(heldKey, JSON.stringify(heldBills)); } catch { /* storage full: still kept in memory */ }
   }, [heldBills, heldKey]);
-  const [shopSettings, setShopSettings] = useState({ layout: 'THERMAL', profile: {} });
+  const [shopSettings, setShopSettings] = useState({ layout: 'THERMAL', roundOff: true, theme: null, profile: {} });
   useEffect(() => {
-    if (currentUser.role !== 'ADMIN') return;
-    api.get('/settings').then(({ data }) => {
-      const { firmName, gstin, state, mobile, address } = data?.profile || {};
-      const profile = Object.fromEntries(Object.entries({ firmName, gstin, state, mobile, address }).filter(([, v]) => v));
-      setShopSettings({ layout: data?.config?.invoiceLayout || 'THERMAL', profile });
-    }).catch(() => {});
+    // Kept on the device too, so a bill made without internet has the same rounding and header
+    const apply = (data) => setShopSettings({ layout: data?.config?.invoiceLayout || 'THERMAL', roundOff: data?.config?.roundOff !== false, theme: data?.theme || null, profile: data?.profile || {} });
+    try { const saved = JSON.parse(localStorage.getItem('munshi_bill_settings') || 'null'); if (saved?.userId === currentUser.id) apply(saved.data); } catch { /* first time */ }
+    api.get('/settings/bill').then(({ data }) => { apply(data); localStorage.setItem('munshi_bill_settings', JSON.stringify({ userId: currentUser.id, data })); }).catch(() => {});
+    api.get('/multistore/stores').then(({ data }) => setStores(toList(data, 'stores'))).catch(() => {});
   }, []);
   const [productLocations, setProductLocations] = useState({});
   const [showDayBook, setShowDayBook] = useState(false);
@@ -325,7 +353,7 @@ const Billing = () => {
       clearInterval(payPollRef.current);
       payPollRef.current = setInterval(async () => {
         try {
-          const { data: inv } = await api.get(`/invoices/${invoiceId}`).catch(() => ({ data: null }));
+          const { data: inv } = await api.get(`/payments/invoice/${invoiceId}/status`).catch(() => ({ data: null }));
           if (inv?.paymentStatus === 'PAID') { clearInterval(payPollRef.current); setPaySuccess(true); toast.success('✅ UPI payment received!'); setTimeout(() => { closePayModal(); fetchAllInvoices(); }, 1800); }
         } catch {}
       }, 5000);
@@ -354,11 +382,8 @@ const Billing = () => {
   };
 
   const startRazorpayForNewBill = async () => {
-    if (cart.length === 0)                  return toast.error('Cart is empty!');
-    if (customer.mobile.length !== 10)      return toast.error('Enter 10-digit mobile number!');
-    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
-    if (!customer.name)                     return toast.error('Customer name is required!');
-    if (customerType === 'B2B' && !gstinCheck.valid) return toast.error(gstinCheck.error);
+    const problem = billProblem() || billProblemPay();
+    if (problem) return toast.error(problem);
 
     const cfg = payConfig || await loadPayConfig();
     if (!cfg.hasRzp) return toast.error('Razorpay not configured. Add keys in Settings.');
@@ -370,14 +395,14 @@ const Billing = () => {
 
     try {
       const { data: order } = await api.post('/payments/create-temp-order', {
-        amount:      grandTotal,
+        amount:      payable,
         description: `Bill for ${customer.name}`,
       });
       setPayQrLoading(false);
 
       const rzp = new window.Razorpay({
         key:         order.keyId,
-        amount:      Math.round(grandTotal * 100),  
+        amount:      Math.round(payable * 100),
         currency:    'INR',
         name:        currentUser.firmName || 'munshiPro',
         description: `Bill — ${cart.length} item${cart.length > 1 ? 's' : ''}`,
@@ -404,38 +429,11 @@ const Billing = () => {
         },
         handler: async (response) => {
           try {
-            const payload = {
-              customerMobile:   customer.mobile,
-              customerName:     customer.name,
-              customerEmail:    customer.email,
-              customerFirmName: customerType === 'B2B' ? customer.firmName : undefined,
-              customerGstin:    customerType === 'B2B' ? customer.gstin    : undefined,
-              customerState:    customer.state,
-              items:            cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate })),
-              discount:         discountAmount,
-              paidAmount:       grandTotal,       
-              paymentMode:      'RAZORPAY',
-              referenceNo:      response.razorpay_payment_id, 
-              razorpayOrderId:   response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
-            };
-
-            const { data } = await api.post('/invoices', payload);
-            toast.success(`✅ Payment received! ₹${grandTotal.toFixed(2)} · TxnID: ${response.razorpay_payment_id.slice(-8)}`);
-            setPrintInvoice(data.invoice);
-            
-            if (currentUser.role !== 'SUPERADMIN') {
-              const updatedUser = { ...currentUser, billsGeneratedThisMonth: (currentUser.billsGeneratedThisMonth || 0) + 1 };
-              setCurrentUser(updatedUser);
-              localStorage.setItem('munshi_user', JSON.stringify(updatedUser));
-            }
-
-            setCart([]);
-            setCustomer({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
-            setAppliedDiscount({ type: 'NONE', amount: 0, code: '' });
-            setPaidAmount(''); setIsFullPayment(true); setReferenceNo('');
-            fetchProducts(); fetchAllInvoices();
+            const { data } = await api.post('/invoices', billPayload({
+              payments: undefined, paidAmount: payable, paymentMode: 'RAZORPAY', referenceNo: response.razorpay_payment_id,
+              razorpayOrderId: response.razorpay_order_id, razorpayPaymentId: response.razorpay_payment_id, razorpaySignature: response.razorpay_signature,
+            }));
+            billSaved(data);
             closePayModal();
           } catch (err) {
             toast.error(`Payment received (${response.razorpay_payment_id}) but bill creation failed. Note the Txn ID and create bill manually.`);
@@ -465,7 +463,7 @@ const Billing = () => {
 
   const fetchProducts = async () => {
     try {
-      const response = await api.get('/products?limit=500');
+      const response = await api.get(`/products?limit=${PRODUCT_PAGE}`);
       const productList = toList(response.data, 'products');
       setProducts(productList);
       localStorage.setItem('munshi_products_cache', JSON.stringify(productList));
@@ -477,10 +475,11 @@ const Billing = () => {
     }
   };
 
-  const fetchAllInvoices = async () => {
+  const fetchAllInvoices = async (search = '') => {
     try {
-      const res = await api.get('/invoices');
+      const res = await api.get('/invoices', { params: { limit: 100, search: search || undefined } });
       setAllInvoices(toList(res.data, 'invoices'));
+      if (search) return;
       localStorage.setItem('munshi_invoices_cache', JSON.stringify(res.data));
     } catch (err) { 
       const cachedInvoices = localStorage.getItem('munshi_invoices_cache');
@@ -514,8 +513,11 @@ const Billing = () => {
     try {
       const res = await api.get(`/customers/search?mobile=${mobile}`);
       if (res.data) {
-        toast.success(`Welcome back, ${res.data.name || 'Customer'}!`);
-        setCustomer({ ...customer, ...res.data, state: res.data.state || ADMIN_STATE, email: res.data.email || '' });
+        toast.success(`Welcome back, ${res.data.name || 'Customer'}!${res.data.totalDue > 0 ? ` Purana baaki: ₹${res.data.totalDue}` : ''}`);
+        setCustomer(c => c.mobile !== mobile ? c : { ...c, ...res.data, state: res.data.state || ADMIN_STATE, email: res.data.email || '', gstin: res.data.gstin || '', firmName: res.data.firmName || '', address: res.data.address || '' });
+        // Rates agreed with this customer replace the shop rate, but not a rate typed for this bill
+        const rates = res.data.rates || {};
+        setCart(c => c.map(i => { const p = products.find(x => x.id === i.productId); return rates[i.productId] && p && i.rate === Number(p.basePrice) ? { ...i, rate: Number(rates[i.productId]) } : i; }));
         if(res.data.gstin) setCustomerType('B2B');
       }
     } catch (error) { }
@@ -523,14 +525,35 @@ const Billing = () => {
 
   const filteredProducts = (products || []).filter(p => {
     if (!p || !p.name) return false;
-    return p.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-           (p.sku     && p.sku.toLowerCase().includes(searchTerm.toLowerCase())) ||
-           (p.barcode && p.barcode.includes(searchTerm));
-  });
+    const words = searchTerm.toLowerCase().split(/\s+/).filter(Boolean);
+    const text = `${p.name} ${p.brand || ''} ${p.category || ''} ${p.sku || ''} ${p.barcode || ''}`.toLowerCase();
+    return words.every(w => text.includes(w));
+  }).slice(0, 60);
+
+  // Big shops: this screen keeps 500 products, the rest are asked from the server while typing
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (term.length < 2 || products.length < PRODUCT_PAGE) return;
+    const t = setTimeout(async () => {
+      try {
+        const found = toList((await api.get('/products', { params: { search: term, limit: 40 } })).data, 'products');
+        setProducts(prev => { const have = new Set(prev.map(p => p.id)); const extra = found.filter(p => !have.has(p.id)); return extra.length ? [...prev, ...extra] : prev; });
+      } catch { /* offline: what is on the device stays searchable */ }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchTerm, products.length]);
+
+  /** What this counter can sell: its own store's stock, without expired goods */
+  const stockFor = (p) => sellableStock(p, stores.length > 1 ? storeId : '');
+  const rateFor = (p, c = customer) => Number(c.rates?.[p.id] ?? p.basePrice) || 0;
+  const cartLine = (p, qty, extra = {}) => ({ productId: p.id, name: p.name, rate: rateFor(p), gstRate: p.gstRate, hsnCode: p.hsnCode, qty, stock: stockFor(p), unit: p.unit, cost: Number(p.purchasePrice) || 0, trackSerial: !!p.trackSerial, serials: [], ...extra });
 
   const addToCart = (product) => {
+    if (!cart.length) billId.current = null;
+    const stock = stockFor(product);
     if (product.stock <= 0) return toast.error('Out of stock!');
-    if (isExpired(product)) return toast.error(`${product.name} expire ho chuka hai. Naya batch aaya ho to Inventory me expiry date badlein.`, { duration: 6000 });
+    if (isExpired(product)) return toast.error(`${product.name} expire ho chuka hai. Naya batch aaya ho to use Stock In karein.`, { duration: 6000 });
+    if (stock <= 0) return toast.error(`${product.name} is store me nahi hai`);
     const existing = cart.find(item => item.productId === product.id);
     
     // The scale reads kg; an item kept in grams needs grams
@@ -539,10 +562,10 @@ const Billing = () => {
     const defaultQty = (tarazuConnected && isWeightItem && liveWeight > 0) ? roundQty(isGram ? liveWeight * 1000 : liveWeight) : 1;
 
     if (existing) {
-      if (existing.qty + defaultQty > product.stock) return toast.error('Max stock reached!');
+      if (existing.qty + defaultQty > existing.stock) return toast.error('Max stock reached!');
       setCart(cart.map(item => item.productId === product.id ? { ...item, qty: roundQty(item.qty + defaultQty), qtyText: undefined } : item));
     } else {
-      setCart([...cart, { productId: product.id, name: product.name, rate: product.basePrice, gstRate: product.gstRate, hsnCode: product.hsnCode, qty: defaultQty, stock: product.stock, unit: product.unit, cost: Number(product.purchasePrice) || 0 }]);
+      setCart([...cart, cartLine(product, Math.min(defaultQty, stock))]);
     }
     return true;
   };
@@ -558,7 +581,10 @@ const Billing = () => {
       }
     }
     if (!product?.id) { toast.error(`❌ No product found for: ${code}`, { duration: 2000 }); return; }
+    const line = cart.find(i => i.productId === product.id);
+    if (product.scannedSerial && line?.serials?.includes(product.scannedSerial)) return toast.error('Ye serial pehle se bill me hai');
     if (addToCart(product) !== true) return;
+    if (product.scannedSerial) setCart(c => c.map(i => i.productId === product.id ? { ...i, serials: [...(i.serials || []), product.scannedSerial] } : i));
     setScanPulse(true);
     setTimeout(() => setScanPulse(false), 600);
     toast.success(`✅ Added: ${product.name}`, { duration: 1500 });
@@ -610,23 +636,12 @@ const Billing = () => {
   const removeFromCart = (id) => setCart(cart.filter(item => item.productId !== id));
 
   const getSubtotals = () => {
-    let subtotal = 0; 
-    let totalTax = 0;
-    cart.forEach(item => {
-      const itemTaxable = item.rate * item.qty;
-      subtotal += itemTaxable;
-      totalTax += (itemTaxable * item.gstRate) / 100;
-    });
-
     const isInterState = customer.state !== ADMIN_STATE;
-    let cgst = 0, sgst = 0, igst = 0;
-    if (isInterState) igst = totalTax;
-    else { cgst = totalTax / 2; sgst = totalTax / 2; }
-
-    return { subtotal, totalTax, cgst, sgst, igst, isInterState, preDiscountTotal: subtotal + totalTax };
+    const lines = cart.map(i => ({ rate: Number(i.rate) || 0, quantity: i.qty, gstRate: Number(i.gstRate) || 0 }));
+    return { lines, isInterState, preDiscountTotal: priceBill(lines, { interState: isInterState }).grandTotal };
   };
   
-  const { subtotal, totalTax, cgst, sgst, igst, isInterState, preDiscountTotal } = getSubtotals();
+  const { lines, isInterState, preDiscountTotal } = getSubtotals();
 
   useEffect(() => {
     if (preDiscountTotal > 0) fetchSuggestedCoupons(preDiscountTotal);
@@ -683,9 +698,14 @@ const Billing = () => {
 
   // Items removed after a flat discount must not push the bill below zero
   const discountAmount = Math.min(Number(appliedDiscount.amount) || 0, preDiscountTotal);
-  const grandTotal = preDiscountTotal - discountAmount;
-  const actualPaid = isFullPayment ? grandTotal : (paidAmount === '' ? 0 : Number(paidAmount));
-  const dueAmount = grandTotal - actualPaid;
+  const bill = priceBill(lines, { interState: isInterState, discount: discountAmount, roundOff: shopSettings.roundOff });
+  const { grossTaxable: subtotal, totalCgst: cgst, totalSgst: sgst, totalIgst: igst, grandTotal } = bill;
+  const advance = Math.min(source?.advance || 0, grandTotal);           // paid earlier with a booking
+  const payable = Math.round((grandTotal - advance) * 100) / 100;
+  const isSplit = paymentMode === 'SPLIT';
+  const splitPaid = split.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  const actualPaid = isSplit ? Math.round(splitPaid * 100) / 100 : isFullPayment ? payable : (paidAmount === '' ? 0 : Number(paidAmount));
+  const dueAmount = Math.round((payable - actualPaid) * 100) / 100;
 
   const gstinCheck = checkGstin(customer.gstin);
   // Place of supply decides IGST or CGST+SGST, so it follows the buyer's GSTIN
@@ -696,12 +716,12 @@ const Billing = () => {
 
   // Only the owner sees cost. Discount is counted, GST is not income.
   const billCost   = cart.reduce((s, i) => s + (i.cost || 0) * i.qty, 0);
-  const lossAmount = currentUser.role === 'ADMIN' && cart.length && cart.every(i => i.cost > 0) ? billCost - (subtotal - discountAmount) : 0;
+  const lossAmount = isOwner && cart.length && cart.every(i => i.cost > 0) ? billCost - bill.totalTaxable : 0;
 
   // Agreed rate for one customer (owner only); GST is then charged on the agreed rate
   const changeRate = (id, text) => setCart(cart.map(i => i.productId === id ? { ...i, rate: Math.max(0, Number(text) || 0), rateText: text } : i));
   const settleRate = (id) => setCart(cart.map(i => i.productId === id
-    ? { ...i, rate: i.rate > 0 ? i.rate : Number(products.find(p => p.id === id)?.basePrice) || 0, rateText: undefined } : i));
+    ? { ...i, rate: i.rate > 0 ? i.rate : rateFor(products.find(p => p.id === id) || {}), rateText: undefined } : i));
 
   // Keyboard: F2 search, F4 scanner, F8 hold, F9 bill. The ref keeps the handler on the latest cart.
   const hotkeys = useRef({});
@@ -731,15 +751,24 @@ const Billing = () => {
     
     const newHold = {
       id: Date.now(),
-      cart, customer, customerType, appliedDiscount, manualDiscountInput, manualDiscountType,
+      cart, customer, customerType, source, appliedDiscount, manualDiscountInput, manualDiscountType,
       time: new Date().toLocaleTimeString()
     };
     
     setHeldBills([...heldBills, newHold]);
     toast.success(`${customer.name}'s bill put on hold!`);
     
-    setCart([]); setCustomer({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
-    setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); 
+    clearBill();
+  };
+
+  /** Ready for the next customer */
+  const clearBill = () => {
+    billId.current = null;
+    setCart([]); setCustomer({ ...NO_CUSTOMER, state: ADMIN_STATE });
+    setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); setCouponCode('');
+    setPaidAmount(''); setIsFullPayment(true); setReferenceNo(''); setSource(null);
+    setSplit([{ mode: 'CASH', amount: '' }, { mode: 'UPI', amount: '' }]);
+    if (['SPLIT', 'RAZORPAY'].includes(paymentMode)) setPaymentMode('CASH');
   };
 
   const handleResumeBill = (holdId) => {
@@ -750,12 +779,12 @@ const Billing = () => {
       const short = [];
       setCart(held.cart.map(item => {
         const p = products.find(x => x.id === item.productId);
-        const stock = p ? Number(p.stock) : item.stock;
+        const stock = p ? stockFor(p) : item.stock;
         if (item.qty > stock) short.push(item.name);
         return { ...item, stock, qty: Math.min(item.qty, Math.max(0, stock)), qtyText: undefined };
       }));
       if (short.length) toast.error(`Stock kam ho gaya: ${short.join(', ')}. Quantity check karein.`, { duration: 6000 });
-      setCustomer(held.customer); setCustomerType(held.customerType);
+      setCustomer(held.customer); setCustomerType(held.customerType); setSource(held.source || null);
       setAppliedDiscount(held.appliedDiscount); setManualDiscountInput(held.manualDiscountInput); setManualDiscountType(held.manualDiscountType);
       setHeldBills(heldBills.filter(b => b.id !== holdId));
       toast.success("Bill Resumed!");
@@ -763,6 +792,10 @@ const Billing = () => {
   };
 
   const generateDayBook = () => {
+    api.get('/daybook').then(({ data }) => { setDayBookData(data); setShowDayBook(true); }).catch(localDayBook);
+  };
+  /** Without internet: from the bills kept on this device */
+  const localDayBook = () => {
     const today = new Date().toDateString();
     const todaysBills = allInvoices.filter(inv => new Date(inv.date).toDateString() === today);
     
@@ -784,29 +817,21 @@ const Billing = () => {
   const draftInvoice = (extra) => ({
       date: new Date().toISOString(),
       partyName: customer.name,
-      party: { mobile: customer.mobile, gstin: customer.gstin, state: customer.state, firmName: customer.firmName },
-      admin: currentUser,
-      items: cart.map(item => ({
+      party: { mobile: customer.mobile, address: customer.address, state: customer.state, ...(customerType === 'B2B' && { gstin: customer.gstin, firmName: customer.firmName }) },
+      admin: shopSettings.profile.firmName ? shopSettings.profile : currentUser,
+      items: cart.map((item, k) => ({
         id: item.productId,
         product: { name: item.name, hsnCode: item.hsnCode, gstRate: item.gstRate, unit: item.unit },
         gstRate: item.gstRate,
         quantity: item.qty,
         rate: item.rate,
-        taxableAmt: item.rate * item.qty,
-        cgstAmt: isInterState ? 0 : ((item.rate * item.qty) * item.gstRate / 200),
-        sgstAmt: isInterState ? 0 : ((item.rate * item.qty) * item.gstRate / 200),
-        igstAmt: isInterState ? ((item.rate * item.qty) * item.gstRate / 100) : 0,
-        total: (item.rate * item.qty) * (1 + item.gstRate / 100)
+        serials: item.serials,
+        taxableAmt: bill.items[k].taxableAmt, cgstAmt: bill.items[k].cgstAmt, sgstAmt: bill.items[k].sgstAmt, igstAmt: bill.items[k].igstAmt, total: bill.items[k].total,
       })),
-      totalTaxable: subtotal,
-      totalCgst: cgst,
-      totalSgst: sgst,
-      totalIgst: igst,
-      discount: discountAmount,
-      grandTotal: grandTotal,
-      paidAmount: actualPaid,
+      grossTaxable: bill.grossTaxable, discount: bill.discount, totalTaxable: bill.totalTaxable, totalCgst: cgst, totalSgst: sgst, totalIgst: igst, roundOff: bill.roundOff, grandTotal,
+      paidAmount: actualPaid + advance,
       dueAmount: dueAmount,
-      paymentStatus: isFullPayment ? 'PAID' : (actualPaid > 0 ? 'PARTIAL' : 'UNPAID'),
+      paymentStatus: dueAmount <= 0 ? 'PAID' : (actualPaid + advance > 0 ? 'PARTIAL' : 'UNPAID'),
       ...extra,
   });
 
@@ -818,92 +843,155 @@ const Billing = () => {
     setPrintInvoice(draftInvoice({ invoiceNumber: no, isEstimate: true, partyName: customer.name || 'Customer' }));
   };
 
-  const handleGenerateBill = async () => {
-    if (cart.length === 0) return toast.error('Cart is empty!');
-    if (customer.mobile.length !== 10) return toast.error('Enter 10-digit mobile number!');
-    if (cart.some(item => !(item.qty > 0))) return toast.error('Har item ki quantity 0 se zyada honi chahiye!');
-    if (!customer.name) return toast.error('Customer name is required!');
-    if (customerType === 'B2B' && !gstinCheck.valid) return toast.error(gstinCheck.error);
+  /** First thing that stops this bill, or null */
+  const billProblem = () => {
+    if (cart.length === 0) return 'Cart is empty!';
+    if (!/^[5-9]\d{9}$/.test(customer.mobile)) return 'Enter 10-digit mobile number!';
+    if (cart.some(item => !(item.qty > 0))) return 'Har item ki quantity 0 se zyada honi chahiye!';
+    if (!customer.name.trim()) return 'Customer name is required!';
+    if (customerType === 'B2B' && !gstinCheck.valid) return gstinCheck.error;
+    return null;
+  };
+  const billProblemPay = () => {
+    const noSerial = cart.find(i => i.trackSerial && (i.serials || []).length !== i.qty);
+    if (noSerial) return `${noSerial.name}: ${noSerial.qty} serial / IMEI number chahiye`;
+    if (dueAmount < -0.004) return `Payment ₹${actualPaid} bill se zyada hai`;
+    return null;
+  };
 
+  const buyerFields = () => ({
+    customerMobile: customer.mobile, customerName: customer.name, customerEmail: customer.email, customerAddress: customer.address,
+    customerFirmName: customerType === 'B2B' ? customer.firmName : undefined,
+    customerGstin: customerType === 'B2B' ? customer.gstin : undefined,
+    customerState: customer.state,
+    storeId: stores.length > 1 && storeId ? storeId : undefined,
+  });
+  const billItems = () => cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate, ...(item.serials?.length && { serials: item.serials }) }));
+
+  const billPayload = (extra) => ({
+    ...buyerFields(), items: billItems(),
+    clientId: (billId.current ??= newId()), billDate: new Date().toISOString(),
+    discount: discountAmount, couponCode: appliedDiscount.type === 'COUPON' ? appliedDiscount.code : undefined,
+    quotationId: source?.quotationId, challanId: source?.challanId, bookingId: source?.bookingId,
+    ...(isSplit ? { payments: split.filter(x => Number(x.amount) > 0).map(x => ({ mode: x.mode, amount: Number(x.amount), referenceNo: x.referenceNo })) }
+      : { paidAmount: actualPaid, fullPayment: isFullPayment, paymentMode, referenceNo }),
+    ...extra,
+  });
+
+  const billSaved = (data) => {
+    if (data.duplicate) toast('Ye bill pehle hi save ho chuka tha, wahi dikha rahe hain.', { icon: 'ℹ️', duration: 6000 });
+    else toast.success('Bill Generated successfully! 🎉');
+    setPrintInvoice(data.invoice);
+    if (currentUser.role !== 'SUPERADMIN' && !data.duplicate) {
+      const updatedUser = { ...currentUser, billsGeneratedThisMonth: (currentUser.billsGeneratedThisMonth || 0) + 1 };
+      setCurrentUser(updatedUser);
+      localStorage.setItem('munshi_user', JSON.stringify(updatedUser));
+    }
+    clearBill();
+    fetchProducts(); fetchAllInvoices(); fetchProductLocations();
+  };
+
+  const handleGenerateBill = async () => {
+    const problem = billProblem() || billProblemPay();
+    if (problem) return toast.error(problem);
+    if (paymentMode === 'RAZORPAY') return openPayModal('new');      // the bill is made after the money has arrived
     setIsSubmitting(true);
-    
-    const payload = {
-      customerMobile: customer.mobile, customerName: customer.name, customerEmail: customer.email, 
-      customerFirmName: customerType === 'B2B' ? customer.firmName : undefined,
-      customerGstin: customerType === 'B2B' ? customer.gstin : undefined,
-      customerState: customer.state, 
-      items: cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate })),
-      discount: discountAmount, paidAmount: actualPaid, paymentMode, referenceNo
-    };
+    const payload = billPayload();
 
     const deductStockLocally = () => {
       const updatedProducts = products.map(p => {
         const cartItem = cart.find(c => c.productId === p.id);
-        if (cartItem) {
-          return { ...p, stock: p.stock - cartItem.qty }; 
-        }
-        return p;
+        return cartItem ? { ...p, stock: p.stock - cartItem.qty, ...(p.sellableStock !== undefined && { sellableStock: p.sellableStock - cartItem.qty }), batches: undefined } : p;
       });
-      setProducts(updatedProducts); 
-      localStorage.setItem('munshi_products_cache', JSON.stringify(updatedProducts)); 
+      setProducts(updatedProducts);
+      localStorage.setItem('munshi_products_cache', JSON.stringify(updatedProducts));
     };
 
     try {
-      const response = await api.post('/invoices', payload);
-      toast.success('Bill Generated successfully! 🎉');
-      
-      setPrintInvoice(response.data.invoice); 
-      deductStockLocally(); 
-      
-      if (currentUser.role !== 'SUPERADMIN') {
-        const updatedUser = { ...currentUser, billsGeneratedThisMonth: (currentUser.billsGeneratedThisMonth || 0) + 1 };
-        setCurrentUser(updatedUser);
-        localStorage.setItem('munshi_user', JSON.stringify(updatedUser));
-      }
-
-      setCart([]); setCustomer({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
-      setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); 
-      setPaidAmount(''); setIsFullPayment(true);
-      fetchProducts(); fetchAllInvoices(); fetchProductLocations(); 
-      
+      billSaved((await api.post('/invoices', payload)).data);
     } catch (error) {
-      if (error.response?.status === 403 && error.response?.data?.message) {
+      if (error.response?.status === 403 && /plan|limit|subscription/i.test(error.response?.data?.message || '')) {
         setUpgradeMessage(error.response.data.message);
         setShowUpgradeModal(true);
-      } 
+      }
       else if (error.isOffline) {
-        // SyncManager sends this queue as soon as the internet is back
+        // SyncManager sends this queue as soon as the internet is back, with the same clientId and today's date
         if (!enqueue('INVOICE', payload, '/invoices', customer.name)) {
           toast.error('Bill save nahi ho paya: browser storage full hai. Cart waisa hi rakha hai.');
           return;
         }
-
         toast.success('Offline Mode: Bill locally save ho gaya! 💾');
-        
-        deductStockLocally(); 
-        setPrintInvoice(draftInvoice({ invoiceNumber: 'SYNC-PENDING' })); 
-        
-        setCart([]); setCustomer({ mobile: '', name: '', email: '', firmName: '', gstin: '', state: ADMIN_STATE, id: null });
-        setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); 
-        setPaidAmount(''); setIsFullPayment(true);
+        deductStockLocally();
+        setPrintInvoice(draftInvoice({ invoiceNumber: 'SYNC-PENDING' }));
+        clearBill();
       } else {
         toast.error(error.response?.data?.message || 'Failed to generate bill');
       }
-    } finally { 
-      setIsSubmitting(false); 
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleExportBills = () => {
-    if (allInvoices.length === 0) return toast.error("No bills to export!");
-    const excelData = allInvoices.map(inv => ({
+  /** Quotation (no stock moved) or delivery challan (goods leave now, bill later) */
+  const saveDoc = async (kind) => {
+    const problem = billProblem();
+    if (problem) return toast.error(problem);
+    if (kind === 'challans' && !window.confirm('Challan banane par maal stock se abhi nikal jayega. Bill baad me banega. Banayein?')) return;
+    setIsSubmitting(true);
+    try {
+      const { data } = await api.post(`/${kind}`, { ...buyerFields(), items: billItems(), discount: discountAmount, clientId: (billId.current ??= newId()) });
+      toast.success(`${kind === 'challans' ? 'Challan' : 'Quotation'} ${data.number} save ho gaya`);
+      setPrintInvoice(data); clearBill(); fetchProducts(); fetchProductLocations();
+    } catch (e) { toast.error(e.isOffline ? 'Iske liye internet chahiye' : e.response?.data?.message || 'Save nahi hua'); }
+    finally { setIsSubmitting(false); }
+  };
+
+  // Opened from the Quotations / Challans page: put that document in the cart
+  useEffect(() => {
+    const doc = location.state?.doc;
+    if (!doc || !products.length) return;
+    navigate(location.pathname, { replace: true, state: null });
+    const challan = doc.kind === 'DC';
+    const missing = [];
+    setCart(doc.items.flatMap(i => {
+      const p = products.find(x => x.id === i.productId);
+      if (!p) { missing.push(i.name); return []; }
+      const stock = stockFor(p) + (challan ? Number(i.quantity) : 0);
+      return [cartLine(p, challan ? Number(i.quantity) : Math.min(Number(i.quantity), stock), { rate: Number(i.rate), stock })];
+    }));
+    if (missing.length) toast.error(`Ye product ab nahi hain: ${missing.join(', ')}`);
+    setCustomer({ ...NO_CUSTOMER, ...Object.fromEntries(Object.entries(doc.party).filter(([, v]) => v)), id: null });
+    setCustomerType(doc.party.gstin ? 'B2B' : 'B2C');
+    setManualDiscountType('FLAT'); setManualDiscountInput(doc.discount > 0 ? String(doc.discount) : '');
+    setAppliedDiscount(doc.discount > 0 ? { type: 'MANUAL', amount: Number(doc.discount), code: '' } : { type: 'NONE', amount: 0, code: '' });
+    setSource({ [challan ? 'challanId' : 'quotationId']: doc.id, label: `${challan ? 'Challan' : 'Quotation'} ${doc.number}` });
+    billId.current = null;
+  }, [location.state, products]);
+
+  /** Customer booked this item earlier at a fixed price */
+  const applyBooking = (b) => {
+    let p = products.find(x => x.id === b.productId);
+    if (!p) return toast.error('Product nahi mila');
+    setCart(c => [...c.filter(i => i.productId !== b.productId), cartLine(p, Math.min(Number(b.quantity), stockFor(p)), { rate: Number(b.bookedPrice) })]);
+    setSource({ bookingId: b.id, label: `Booking: ${b.productName}`, advance: Number(b.advanceAmount) });
+  };
+
+  const handleExportBills = async () => {
+    const wait = toast.loading('Saare bill aa rahe hain…');
+    let list = [];
+    try {
+      list = await fetchEveryInvoice();
+    } catch { return toast.error('Bill nahi aa paye. Excel adhoora na bane, isliye roka.'); }
+    finally { toast.dismiss(wait); }
+    if (list.length === 0) return toast.error("No bills to export!");
+    const excelData = list.map(inv => ({
       "Invoice No": inv.invoiceNumber, "Date": new Date(inv.date).toLocaleDateString('en-IN'),
       "Customer Name": inv.partyName || 'Cash Sale', "Mobile": inv.party?.mobile || '-',
       "GSTIN": inv.party?.gstin || '-', "State": inv.party?.state || ADMIN_STATE,
       "Taxable Value": inv.totalTaxable.toFixed(2), "CGST": inv.totalCgst.toFixed(2),
       "SGST": inv.totalSgst.toFixed(2), "IGST": inv.totalIgst.toFixed(2),
       "Total Tax": (inv.totalCgst + inv.totalSgst + inv.totalIgst).toFixed(2),
-      "Discount": inv.discount.toFixed(2), "Grand Total": inv.grandTotal.toFixed(2),
+      "Discount": inv.discount.toFixed(2), "Round Off": (inv.roundOff || 0).toFixed(2), "Returned": (inv.returnedAmount || 0).toFixed(2), "Grand Total": inv.grandTotal.toFixed(2),
       "Paid Amount": inv.paidAmount.toFixed(2), "Due Amount": inv.dueAmount.toFixed(2), "Status": inv.paymentStatus
     }));
 
@@ -928,24 +1016,27 @@ const Billing = () => {
   const handleNotifyDue = async (invoiceId) => {
     try {
       const res = await api.post(`/invoices/${invoiceId}/notify-due`);
-      toast.success(res.data.message);
+      if (res.data.sent) toast.success(res.data.message);
+      else { toast(res.data.message, { icon: '💬' }); window.open(res.data.link, '_blank', 'noopener'); }
     } catch (err) { toast.error(err.response?.data?.message || 'Failed to send notification email'); }
   };
 
+  const returnId = useRef(null);
   const searchReturnInvoice = async () => {
     try {
       const res = await api.get(`/invoices/search/${searchInvoiceNo}`);
-      setReturnInvoice(res.data); setReturnItems({}); 
+      setReturnInvoice(res.data); setReturnItems({}); setReturnSerials({}); setRestock(true); setRefundMode('CASH'); returnId.current = newId();
     } catch(err) { toast.error("Invoice not found!"); setReturnInvoice(null); }
   };
 
   const processReturn = async () => {
-    const itemsToReturnArray = Object.keys(returnItems).map(itemId => ({ itemId, qty: returnItems[itemId] })).filter(i => i.qty > 0);
+    const itemsToReturnArray = Object.keys(returnItems).map(itemId => ({ itemId, qty: returnItems[itemId], serials: returnSerials[itemId] })).filter(i => i.qty > 0);
     if(itemsToReturnArray.length === 0) return toast.error("Select items to return!");
 
     try {
-      const res = await api.post(`/invoices/${returnInvoice.id}/return`, { items: itemsToReturnArray });
-      toast.success(res.data.message);
+      const res = await api.post(`/invoices/${returnInvoice.id}/return`, { clientId: returnId.current, items: itemsToReturnArray, restock, refundMode });
+      toast.success(res.data.message, { duration: 6000 });
+      setPrintInvoice(asCreditNote(res.data.creditNote, returnInvoice));
       setShowReturnModal(false); setReturnInvoice(null);
       fetchProducts(); fetchAllInvoices();
     } catch(err) { toast.error(err.response?.data?.message || "Return failed"); }
@@ -1018,11 +1109,11 @@ const Billing = () => {
   };
 
   const daysLeft = getDaysLeft();
+  const maxBills = currentUser.planFeatures?.maxBillsPerMonth || 100;
   const isFreePlan = !currentUser.planType || String(currentUser.planType).toUpperCase() === 'FREE';
 
   const getProgressColor = () => {
-    if (!currentUser.maxBillsPerMonth) return 'bg-blue-500';
-    const percent = currentUser.billsGeneratedThisMonth / currentUser.maxBillsPerMonth;
+    const percent = (currentUser.billsGeneratedThisMonth || 0) / maxBills;
     if (percent > 0.9) return 'bg-red-500';
     if (percent > 0.75) return 'bg-amber-500';
     return 'bg-emerald-500';
@@ -1062,21 +1153,30 @@ const Billing = () => {
               ))}
             </div>
           )}
+          {stores.length > 1 && (
+            <select aria-label="Store" value={storeId} disabled={cart.length > 0} title={cart.length ? 'Cart khaali karke badlein' : 'Kis store ka stock bechna hai'} onChange={e => { setStoreId(e.target.value); localStorage.setItem('munshi_store', e.target.value); }} className="border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold outline-none disabled:opacity-60">
+              <option value="">Saare store</option>{stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+          {source && (
+            <span className="flex items-center gap-2 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 px-2.5 py-1.5 rounded-lg text-xs font-bold">{source.label} ka bill
+              <button aria-label="Hatayein" onClick={clearBill}><X size={13}/></button></span>
+          )}
           {currentUser.role !== 'SUPERADMIN' && (
             <>
               {isFreePlan ? (
                 <div className="hidden md:flex items-center gap-3 bg-slate-50 dark:bg-slate-800/50 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 ml-2">
                   <div className="flex flex-col">
                     <span className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">Free Plan Usage</span>
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">{currentUser.billsGeneratedThisMonth || 0} / {currentUser.maxBillsPerMonth || 100} Bills</span>
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">{currentUser.billsGeneratedThisMonth || 0} / {maxBills} Bills</span>
                   </div>
                   <div className="w-20 h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden shadow-inner">
                     <div
                       className={`h-full transition-all duration-500 ${getProgressColor()}`}
-                      style={{ width: `${Math.min(((currentUser.billsGeneratedThisMonth || 0) / (currentUser.maxBillsPerMonth || 100)) * 100, 100)}%` }}
+                      style={{ width: `${Math.min(((currentUser.billsGeneratedThisMonth || 0) / maxBills) * 100, 100)}%` }}
                     />
                   </div>
-                  {(currentUser.billsGeneratedThisMonth || 0) >= (currentUser.maxBillsPerMonth || 100) && (
+                  {(currentUser.billsGeneratedThisMonth || 0) >= maxBills && (
                     <span className="flex items-center text-[10px] text-red-600 dark:text-red-400 font-bold bg-red-100 dark:bg-red-900/40 px-1.5 py-0.5 rounded animate-pulse">Limit Reached</span>
                   )}
                 </div>
@@ -1113,7 +1213,7 @@ const Billing = () => {
           <button onClick={() => setShowReturnModal(true)} className="flex items-center gap-2 px-3 py-1.5 bg-orange-50 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-900/50 rounded-lg font-bold border border-orange-200 dark:border-orange-800 transition-colors shadow-sm text-sm">
             <RefreshCcw size={16} /> Return
           </button>
-          <button onClick={() => {fetchAllInvoices(); setShowBillsModal(true);}} className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-900 dark:hover:bg-slate-600 rounded-lg font-bold border border-slate-700 dark:border-slate-600 transition-colors shadow-sm text-sm">
+          <button onClick={() => {setInvoiceSearch(''); fetchAllInvoices(); setShowBillsModal(true);}} className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-900 dark:hover:bg-slate-600 rounded-lg font-bold border border-slate-700 dark:border-slate-600 transition-colors shadow-sm text-sm">
             <FileText size={16} /> Bills
           </button>
         </div>
@@ -1134,9 +1234,14 @@ const Billing = () => {
           </div>
           <div className="p-3 space-y-2 flex-1 overflow-y-auto custom-scrollbar">
             <div className="space-y-1.5">
-              <input type="text" maxLength="10" placeholder="📱 Mobile Number *" value={customer.mobile} onChange={e => setCustomer({...customer, mobile: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 font-mono tracking-wider transition-colors"/>
+              <input type="text" maxLength="10" placeholder="📱 Mobile Number *" value={customer.mobile} onChange={e => setCustomer({...customer, mobile: e.target.value.replace(/\D/g, ''), id: null, rates: undefined, bookings: undefined, totalDue: undefined})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 font-mono tracking-wider transition-colors"/>
               <input type="text" placeholder="👤 Customer Name *" value={customer.name} onChange={e => setCustomer({...customer, name: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors"/>
               <input type="email" placeholder="✉ Email (optional)" value={customer.email} onChange={e => setCustomer({...customer, email: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors"/>
+              {customer.totalDue > 0 && <p className="text-[11px] font-bold px-2 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300">Purana udhaar: ₹{Number(customer.totalDue).toLocaleString('en-IN')}</p>}
+              {customer.rates && Object.keys(customer.rates).length > 0 && <p className="text-[11px] font-bold px-2 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">Special rate: {Object.keys(customer.rates).length} item</p>}
+              {!source && (customer.bookings || []).map(b => (
+                <button key={b.id} onClick={() => applyBooking(b)} className="w-full text-left text-[11px] font-bold px-2 py-1.5 rounded-lg bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300">Booking: {b.productName} × {b.quantity} @ ₹{b.bookedPrice}, advance ₹{b.advanceAmount}. Bill me lagayein</button>
+              ))}
               <select value={customer.state} onChange={e => setCustomer({...customer, state: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors">
                 {INDIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
@@ -1145,9 +1250,10 @@ const Billing = () => {
               <div className="space-y-1.5 pt-1 border-t border-amber-100 dark:border-amber-900/50">
                 <input type="text" placeholder="🏢 GSTIN Number *" value={customer.gstin} maxLength={15} onChange={e => typeGstin(e.target.value)} className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none text-xs bg-amber-50 dark:bg-amber-900/20 dark:text-amber-100 uppercase font-mono tracking-wider transition-colors"/>
                 {customer.gstin && <p className={`text-[10px] font-bold px-1 ${gstinCheck.valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>{gstinCheck.valid ? `✓ ${gstinCheck.state}` : gstinCheck.error}</p>}
-                <input type="text" placeholder="🏪 Firm / Shop Name" value={customer.firmName} onChange={e => setCustomer({...customer, firmName: e.target.value})} className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none text-xs bg-amber-50 dark:bg-amber-900/20 dark:text-amber-100 transition-colors"/>
+                <input type="text" placeholder="🏪 Firm / Shop Name" value={customer.firmName || ''} onChange={e => setCustomer({...customer, firmName: e.target.value})} className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none text-xs bg-amber-50 dark:bg-amber-900/20 dark:text-amber-100 transition-colors"/>
               </div>
             )}
+            <input type="text" placeholder="📍 Address, PIN (optional)" value={customer.address || ''} onChange={e => setCustomer({...customer, address: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors"/>
             <div className={`rounded-xl p-2.5 text-[10px] leading-relaxed ${customerType === 'B2B' ? 'bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800 text-amber-700 dark:text-amber-400' : 'bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800 text-blue-600 dark:text-blue-400'}`}>
               {customerType === 'B2B' ? (
                 <><span className="font-black block mb-0.5">B2B (Business)</span>IGST or CGST+SGST based on state. GSTIN required for GST invoice.</>
@@ -1192,9 +1298,9 @@ const Billing = () => {
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2"><span className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{product.name}</span>{inCart && <span className="bg-blue-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full flex-shrink-0">×{inCart.qty} in cart</span>}</div>
                               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                                <span className="font-black text-slate-900 dark:text-slate-200 text-sm">₹{product.basePrice}</span>
+                                <span className="font-black text-slate-900 dark:text-slate-200 text-sm">₹{rateFor(product)}</span>{rateFor(product) !== Number(product.basePrice) && <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">special rate</span>}
                                 {product.sku && <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono bg-slate-100 dark:bg-slate-800 px-1 rounded">{product.sku}</span>}
-                                <span className={`text-[10px] font-bold ${product.stock > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>{product.stock > 0 ? `${product.stock} in stock` : '⚠ Out of stock'}</span>
+                                <span className={`text-[10px] font-bold ${stockFor(product) > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>{stockFor(product) > 0 ? `${stockFor(product)} in stock` : '⚠ Out of stock'}</span>
                                 <span className="text-[10px] text-blue-500 dark:text-blue-400 font-bold">{product.gstRate}% GST</span>
                                 {daysToExpiry(product) !== null && daysToExpiry(product) <= 30 && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">{isExpired(product) ? 'Expired' : `Expiry ${daysToExpiry(product)} din`}</span>}
                               </div>
@@ -1243,7 +1349,7 @@ const Billing = () => {
                 )}
               </div>
               {cart.length > 0 && (
-                <button onClick={() => setCart([])} className="text-[10px] text-red-400 hover:text-red-600 dark:hover:text-red-300 font-bold transition-colors">Clear all</button>
+                <button onClick={clearBill} className="text-[10px] text-red-400 hover:text-red-600 dark:hover:text-red-300 font-bold transition-colors">Clear all</button>
               )}
             </div>
 
@@ -1257,7 +1363,7 @@ const Billing = () => {
               ) : (
                 <div className="space-y-2">
                   {cart.map(item => {
-                    const locs = productLocations[item.productId] || [];
+                    const locs = (productLocations[item.productId] || []).filter(l => !storeId || stores.length < 2 || l.storeId === storeId);
                     const needed = item.qty;
                     let remaining = needed;
                     const plan = [];
@@ -1276,10 +1382,11 @@ const Billing = () => {
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{item.name}</span>
                             </div>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">₹{currentUser.role === 'ADMIN'
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">₹{may('canEditRate')
                               ? <input type="number" min="0" step="any" aria-label={`${item.name} rate`} title="Rate badal sakte hain" value={item.rateText ?? item.rate} onChange={e => changeRate(item.productId, e.target.value)} onBlur={() => settleRate(item.productId)} className="w-14 bg-transparent border-b border-dashed border-slate-400 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 hide-arrows"/>
                               : item.rate} · <span className="text-blue-600 dark:text-blue-400 font-bold">{item.gstRate}% GST</span></span>
 
+                            {item.trackSerial && <SerialPicker productId={item.productId} name={item.name} need={item.qty} value={item.serials} onChange={serials => setCart(c => c.map(i => i.productId === item.productId ? { ...i, serials } : i))}/>}
                             {/* 🔥 Smart fulfillment guide */}
                             {locs.length > 0 && (
                               <div className={`mt-1.5 rounded-lg px-2 py-1.5 text-[10px] border ${canFulfill ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'}`}>
@@ -1358,7 +1465,7 @@ const Billing = () => {
                   ✅ Coupon "{appliedDiscount.code}" applied — ₹{appliedDiscount.amount.toFixed(2)} off
                 </p>
               )}
-              {appliedDiscount.type !== 'COUPON' && (
+              {appliedDiscount.type !== 'COUPON' && may('canGiveDiscount') && (
                 <div className="flex items-center justify-between bg-slate-50 dark:bg-slate-800 rounded-lg px-2.5 py-2 border border-slate-200 dark:border-slate-700">
                   <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Manual Discount</span>
                   <div className="flex items-center gap-1.5">
@@ -1374,7 +1481,11 @@ const Billing = () => {
           </div>
           <div className="bg-slate-800 dark:bg-slate-950 rounded-xl overflow-hidden shadow-sm">
             <div className="px-3 py-3 space-y-1.5">
-              <div className="flex justify-between text-slate-300 text-xs"><span>Subtotal (Taxable)</span><span>₹{subtotal.toFixed(2)}</span></div>
+              <div className="flex justify-between text-slate-300 text-xs"><span>Subtotal</span><span>₹{subtotal.toFixed(2)}</span></div>
+              {bill.discount > 0 && <>
+                <div className="flex justify-between text-emerald-400 text-xs font-bold"><span>Discount (GST se pehle)</span><span>−₹{(subtotal - bill.totalTaxable).toFixed(2)}</span></div>
+                <div className="flex justify-between text-slate-300 text-xs"><span>Taxable</span><span>₹{bill.totalTaxable.toFixed(2)}</span></div>
+              </>}
               {!isInterState ? (
                 <>
                   <div className="flex justify-between text-slate-400 text-[10px] pl-2"><span>CGST</span><span>+₹{cgst.toFixed(2)}</span></div>
@@ -1383,14 +1494,14 @@ const Billing = () => {
               ) : (
                 <div className="flex justify-between text-slate-400 text-[10px] pl-2"><span>IGST</span><span>+₹{igst.toFixed(2)}</span></div>
               )}
-              {appliedDiscount.amount > 0 && (
-                <div className="flex justify-between text-emerald-400 text-xs font-bold"><span>Discount</span><span>−₹{appliedDiscount.amount.toFixed(2)}</span></div>
-              )}
+              {bill.roundOff !== 0 && <div className="flex justify-between text-slate-400 text-[10px] pl-2"><span>Round off</span><span>{bill.roundOff > 0 ? '+' : '−'}₹{Math.abs(bill.roundOff).toFixed(2)}</span></div>}
               <div className="border-t border-slate-600 my-1"/>
               <div className="flex justify-between items-end">
                 <span className="text-slate-300 text-sm font-semibold">Grand Total</span>
                 <span className="text-white text-2xl font-black">₹{grandTotal.toFixed(2)}</span>
               </div>
+              {bill.discount > 0 && <p className="text-emerald-400 text-[10px] text-right font-bold">Customer ki bachat ₹{bill.discount.toFixed(2)}</p>}
+              {advance > 0 && <div className="flex justify-between text-violet-300 text-xs font-bold"><span>Advance mila hua</span><span>−₹{advance.toFixed(2)}</span></div>}
               {lossAmount > 0.01 && (
                 <div className="bg-amber-400 text-slate-900 text-[11px] text-center px-2 py-1 rounded-lg font-bold">Is bill me ₹{lossAmount.toFixed(2)} ka nuksan hai</div>
               )}
@@ -1406,11 +1517,33 @@ const Billing = () => {
                 <select value={paymentMode} onChange={e => setPaymentMode(e.target.value)} className="bg-slate-700 dark:bg-slate-800 border border-slate-600 dark:border-slate-700 text-white text-xs rounded-lg px-2 py-1 outline-none transition-colors">
                   <option value="CASH">💵 Cash</option>
                   <option value="UPI">📱 UPI</option>
+                  <option value="CARD">💳 Card</option>
                   <option value="BANK">🏦 Bank</option>
-                  <option value="RAZORPAY">💳 Razorpay</option>
+                  <option value="SPLIT">🔀 Cash + UPI (kai mode)</option>
+                  <option value="RAZORPAY">🌐 Razorpay</option>
                 </select>
               </div>
-              <div className="flex gap-2">
+              {isSplit && (
+                <div className="space-y-1.5">
+                  {split.map((x, k) => {
+                    const set = (patch) => setSplit(split.map((y, j) => j === k ? { ...y, ...patch } : y));
+                    const rest = Math.round((payable - split.reduce((s, y, j) => s + (j === k ? 0 : Number(y.amount) || 0), 0)) * 100) / 100;
+                    return (
+                      <div key={k} className="flex gap-1.5">
+                        <select aria-label={`Mode ${k + 1}`} value={x.mode} onChange={e => set({ mode: e.target.value })} className="w-20 bg-slate-700 border border-slate-600 text-white text-xs rounded-lg px-1 outline-none">{Object.entries(PAY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                        <input aria-label={`Amount ${k + 1}`} type="number" min="0" placeholder={rest > 0 ? `baaki ${rest}` : '0'} value={x.amount} onChange={e => set({ amount: e.target.value })} className="flex-1 min-w-0 p-1.5 bg-slate-700 border border-slate-600 rounded-lg text-white outline-none focus:border-blue-400 text-sm font-bold"/>
+                        {x.mode === 'CASH' ? <button type="button" disabled={rest <= 0} onClick={() => set({ amount: String(rest) })} className="w-16 text-[10px] font-bold text-emerald-400 disabled:opacity-40">Baaki yahan</button>
+                          : <input aria-label={`Ref ${k + 1}`} placeholder="Ref" value={x.referenceNo || ''} onFocus={() => !x.amount && rest > 0 && set({ amount: String(rest) })} onChange={e => set({ referenceNo: e.target.value })} className="w-16 p-1.5 bg-slate-700 border border-slate-600 rounded-lg text-white outline-none text-[10px]"/>}
+                      </div>
+                    );
+                  })}
+                  <div className="flex justify-between text-[10px] font-bold">
+                    <button type="button" onClick={() => setSplit([...split, { mode: 'CARD', amount: '' }])} disabled={split.length > 4} className="text-blue-300">+ Ek aur mode</button>
+                    <span className={dueAmount < 0 ? 'text-red-400' : dueAmount > 0 ? 'text-amber-300' : 'text-emerald-400'}>{dueAmount < 0 ? `₹${Math.abs(dueAmount).toFixed(2)} zyada` : dueAmount > 0 ? `₹${dueAmount.toFixed(2)} udhaar me` : 'Poora mil gaya'}</span>
+                  </div>
+                </div>
+              )}
+              {!isSplit && <div className="flex gap-2">
                 <div className="flex-1">
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-[9px] text-slate-400 uppercase font-bold">Received (₹)</label>
@@ -1419,7 +1552,7 @@ const Billing = () => {
                       <span className="text-[9px] text-emerald-400 font-black">FULL</span>
                     </label>
                   </div>
-                  <input type="number" placeholder="0" value={isFullPayment ? grandTotal.toFixed(2) : paidAmount} onChange={e => { setPaidAmount(e.target.value); setIsFullPayment(false); }} className="w-full p-2 bg-slate-700 dark:bg-slate-800 border border-slate-600 dark:border-slate-700 rounded-lg text-white outline-none focus:border-blue-400 text-sm font-bold transition-colors"/>
+                  <input type="number" placeholder="0" value={isFullPayment ? payable.toFixed(2) : paidAmount} onChange={e => { setPaidAmount(e.target.value); setIsFullPayment(false); }} className="w-full p-2 bg-slate-700 dark:bg-slate-800 border border-slate-600 dark:border-slate-700 rounded-lg text-white outline-none focus:border-blue-400 text-sm font-bold transition-colors"/>
                 </div>
                 {paymentMode !== 'CASH' && paymentMode !== 'RAZORPAY' && (
                   <div className="flex-1">
@@ -1427,14 +1560,16 @@ const Billing = () => {
                     <input type="text" placeholder="Txn ID" value={referenceNo} onChange={e => setReferenceNo(e.target.value)} className="w-full p-2 bg-slate-700 dark:bg-slate-800 border border-slate-600 dark:border-slate-700 rounded-lg text-white outline-none focus:border-blue-400 text-xs transition-colors"/>
                   </div>
                 )}
-              </div>
+              </div>}
               <div className="flex gap-1.5">
                 <button type="button" onClick={() => openPayModal('new')} className="flex-1 bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-black py-2 rounded-lg transition-colors">💳 Razorpay</button>
                 <button type="button" onClick={() => openPayModal('upi')} className="flex-1 bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black py-2 rounded-lg transition-colors">📱 UPI QR</button>
               </div>
             </div>
             <div className="flex flex-wrap gap-2 px-3 pb-3">
-              <button onClick={handleEstimate} title="Estimate / quotation print karein" className="flex-1 bg-slate-600 hover:bg-slate-500 text-white px-3 py-2 rounded-xl font-black text-xs">Estimate</button>
+              <button onClick={handleEstimate} title="Estimate / quotation print karein" className="flex-1 bg-slate-600 hover:bg-slate-500 text-white px-2 py-2 rounded-xl font-black text-xs">Estimate</button>
+              <button onClick={() => saveDoc('quotations')} disabled={isSubmitting || !!source} title="Save karein, baad me bill banayein" className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-2 py-2 rounded-xl font-black text-xs">Quotation</button>
+              <button onClick={() => saveDoc('challans')} disabled={isSubmitting || !!source} title="Maal abhi, bill baad me" className="flex-1 bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white px-2 py-2 rounded-xl font-black text-xs">Challan</button>
               <button onClick={handleHoldBill} title="F8" className="flex-1 bg-amber-500 hover:bg-amber-600 text-white py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1 transition-colors"><PauseCircle size={14}/> Hold</button>
               <button disabled={isSubmitting} onClick={handleGenerateBill} title="F9" className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-600 dark:disabled:bg-slate-700 text-white py-2.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-colors shadow-md">
                 <Receipt size={16}/> {isSubmitting ? 'Please wait...' : 'Generate Bill'}
@@ -1533,6 +1668,13 @@ const Billing = () => {
                   <p className="text-2xl font-black text-red-700 dark:text-red-300">₹{dayBookData.totalDue.toFixed(0)}</p>
                 </div>
               </div>
+              {dayBookData.byMode ? (
+                <div className="text-sm text-slate-700 dark:text-slate-300 divide-y divide-slate-100 dark:divide-slate-800">
+                  {Object.entries(dayBookData.byMode).map(([m, v]) => <div key={m} className="flex justify-between py-1.5"><span>{PAY_LABELS[m] || m}</span><b>₹{v.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b></div>)}
+                  {dayBookData.totalReturns > 0 && <div className="flex justify-between py-1.5 text-orange-600 dark:text-orange-400"><span>Wapsi (credit note)</span><b>₹{dayBookData.totalReturns.toFixed(2)}</b></div>}
+                  <p className="pt-2 text-xs text-slate-500 dark:text-slate-400">Collection me aaj mila purana udhaar bhi hai, aur refund ghata hua hai.</p>
+                </div>
+              ) : <p className="text-xs text-amber-700 dark:text-amber-400">Internet nahi hai: ye hisaab sirf is device ke bills se hai.</p>}
             </div>
           </div>
         </div>
@@ -1543,6 +1685,7 @@ const Billing = () => {
             <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center bg-slate-800 text-white rounded-t-xl flex-shrink-0">
               <h2 className="text-xl font-bold flex items-center gap-2"><FileText /> All Generated Invoices</h2>
               <div className="flex items-center gap-3">
+                <input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} onKeyDown={e => e.key === 'Enter' && fetchAllInvoices(invoiceSearch.trim())} placeholder="Bill no / naam / mobile + Enter" aria-label="Bill dhoondhein" className="hidden sm:block bg-slate-700 text-white placeholder-slate-400 rounded-lg px-3 py-1.5 text-sm outline-none w-56"/>
                 <button onClick={handleExportBills} className="bg-emerald-600 hover:bg-emerald-500 px-4 py-1.5 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors">📥 Export Excel</button>
                 <button onClick={() => setShowBillsModal(false)} className="text-slate-400 hover:text-red-400 transition-colors"><X size={24} /></button>
               </div>
@@ -1584,7 +1727,7 @@ const Billing = () => {
                           {inv.paymentStatus !== 'PAID' && (
                             <>
                               <button onClick={() => { setSelectedDueInvoice(inv); setDueAmountInput(inv.dueAmount); setShowDueModal(true); }} className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-400 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 p-2 rounded-lg text-sm font-bold transition-colors" title="Receive Due Payment"><Wallet size={16}/></button>
-                              <button onClick={() => handleNotifyDue(inv.id)} className="text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 p-2 rounded-lg text-sm font-bold transition-colors" title="Send Payment Reminder Email"><Bell size={16}/></button>
+                              <button onClick={() => handleNotifyDue(inv.id)} className="text-amber-700 bg-amber-50 hover:bg-amber-100 dark:text-amber-400 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 p-2 rounded-lg text-sm font-bold transition-colors" title="Payment ka reminder bhejein"><Bell size={16}/></button>
                             </>
                           )}
                         </td>
@@ -1697,6 +1840,19 @@ const Billing = () => {
                       );
                     })}
                   </div>
+                  {returnInvoice.items.filter(i => i.serials?.length && returnItems[i.id] > 0).map(i => (
+                    <div key={i.id} className="mt-3 text-xs">
+                      <p className="font-bold text-slate-600 dark:text-slate-300 mb-1">{i.product.name}: kaunse serial wapas aaye? ({(returnSerials[i.id] || []).length}/{returnItems[i.id]})</p>
+                      <div className="flex flex-wrap gap-1.5">{i.serials.map(s => { const on = (returnSerials[i.id] || []).includes(s); return <button type="button" key={s} onClick={() => setReturnSerials({ ...returnSerials, [i.id]: on ? returnSerials[i.id].filter(x => x !== s) : [...(returnSerials[i.id] || []), s] })} className={`px-2 py-1 rounded font-mono border ${on ? 'bg-orange-600 text-white border-orange-600' : 'border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200'}`}>{s}</button>; })}</div>
+                    </div>
+                  ))}
+                  {liveRefundAmount > 0 && (
+                    <div className="mt-4 flex flex-wrap items-center gap-4 text-sm text-slate-700 dark:text-slate-300">
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={restock} onChange={e => setRestock(e.target.checked)}/> Maal theek hai, stock me wapas</label>
+                      <label className="flex items-center gap-2">Refund <select value={refundMode} onChange={e => setRefundMode(e.target.value)} className="border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 rounded px-2 py-1">{['CASH', 'UPI', 'BANK', 'CARD'].map(m => <option key={m} value={m}>{PAY_LABELS[m]}</option>)}</select></label>
+                      {returnInvoice.dueAmount > 0 && <span className="text-xs text-amber-700 dark:text-amber-400">₹{returnInvoice.dueAmount} udhaar pehle kam hoga</span>}
+                    </div>
+                  )}
                   {liveRefundAmount > 0 && (
                     <div className="mt-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 p-3 rounded-xl text-center shadow-inner">
                       <p className="text-emerald-800 dark:text-emerald-300 text-xs font-bold uppercase tracking-wider mb-1">Total Refund Amount (Inc. GST)</p>
@@ -1712,7 +1868,7 @@ const Billing = () => {
           </div>
         </div>
       )}
-      {printInvoice && <InvoicePrint invoice={printInvoice} shop={{ ...currentUser, address: getShopAddress(), ...shopSettings.profile }} layout={shopSettings.layout} onClose={() => setPrintInvoice(null)}/>}
+      {printInvoice && <InvoicePrint invoice={printInvoice} shop={{ ...currentUser, ...shopSettings.profile }} layout={shopSettings.layout} theme={shopSettings.theme} onClose={() => setPrintInvoice(null)}/>}
       {showPayModal && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
@@ -1728,7 +1884,7 @@ const Billing = () => {
                 <p className="text-white/80 text-sm font-bold">
                   ₹{(payModalFor === 'due' || payModalFor === 'upi-due'
                     ? (selectedDueInvoice?.dueAmount || 0)
-                    : grandTotal
+                    : payable
                   ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </p>
               </div>
@@ -1766,7 +1922,7 @@ const Billing = () => {
                         <div className="bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-xl px-3 py-2 flex items-center justify-between">
                           <div>
                             <p className="text-xs font-black text-green-700 dark:text-green-400">✅ 100% FREE — Zero transaction fees</p>
-                            <p className="text-[11px] text-green-600 dark:text-green-500">Amount ₹{Number(payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : grandTotal).toFixed(2)} is pre-filled in the QR</p>
+                            <p className="text-[11px] text-green-600 dark:text-green-500">Amount ₹{Number(payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : payable).toFixed(2)} is pre-filled in the QR</p>
                           </div>
                           {payConfig?.hasRzp && (payModalFor === 'upi-due') && (
                             <button onClick={() => generateRazorpayQr(selectedDueInvoice.id)} disabled={payQrLoading} className="text-[10px] font-black text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 rounded-lg px-2 py-1 hover:bg-blue-50 dark:hover:bg-blue-900/30 whitespace-nowrap ml-2 transition-colors">
@@ -1775,7 +1931,7 @@ const Billing = () => {
                           )}
                         </div>
                         {!payQrData && (
-                          <StaticUpiQr upiId={payConfig.upiId} firmName={payConfig.firmName} amount={payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : grandTotal} note={payModalFor === 'upi-due' ? `Due ${selectedDueInvoice?.invoiceNumber}` : 'Purchase'} />
+                          <StaticUpiQr upiId={payConfig.upiId} firmName={payConfig.firmName} amount={payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : payable} note={payModalFor === 'upi-due' ? `Due ${selectedDueInvoice?.invoiceNumber}` : 'Purchase'} />
                         )}
                         {payQrData && (
                           <div className="flex flex-col items-center gap-2">
@@ -1787,7 +1943,7 @@ const Billing = () => {
                               ? <img src={payQrData.qrImageUrl} alt="UPI QR" className="rounded-2xl border-2 border-blue-200 shadow" style={{ width: 200 }}/>
                               : <div id="billing-rzp-qr" className="rounded-2xl border border-slate-200 bg-white p-2"/>
                             }
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">Scan · Pay ₹{Number(payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : grandTotal).toFixed(2)} · Done ✓</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">Scan · Pay ₹{Number(payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : payable).toFixed(2)} · Done ✓</p>
                           </div>
                         )}
                         {!payQrData && (
@@ -1805,7 +1961,7 @@ const Billing = () => {
                         <div className="bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-xl p-3 flex items-center justify-between">
                           <span className="text-sm font-bold text-slate-700 dark:text-slate-300">Amount Paid</span>
                           <span className="font-black text-green-700 dark:text-green-400 text-lg">
-                            ₹{Number(payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : grandTotal).toFixed(2)}
+                            ₹{Number(payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : payable).toFixed(2)}
                           </span>
                         </div>
                         <div>
@@ -1824,7 +1980,7 @@ const Billing = () => {
                           <button
                             onClick={() => {
                               const invoiceId = payModalFor === 'upi-due' ? selectedDueInvoice?.id : null;
-                              const amount    = payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : grandTotal;
+                              const amount    = payModalFor === 'upi-due' ? selectedDueInvoice?.dueAmount : payable;
                               if (invoiceId) {
                                 confirmUpiPayment(invoiceId, amount, upiTxnId);
                               } else {
@@ -1870,7 +2026,7 @@ const Billing = () => {
                     <div className="bg-violet-50 dark:bg-violet-900/30 border border-violet-200 dark:border-violet-800 rounded-xl p-4 text-center">
                       <p className="text-xs text-violet-500 dark:text-violet-400 font-bold uppercase tracking-wide mb-1">Amount to Collect</p>
                       <p className="text-3xl font-black text-violet-800 dark:text-violet-300">
-                        ₹{Number(payModalFor === 'due' ? selectedDueInvoice?.dueAmount : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹{Number(payModalFor === 'due' ? selectedDueInvoice?.dueAmount : payable).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </p>
                     </div>
                     <button
@@ -1888,7 +2044,7 @@ const Billing = () => {
                       disabled={payQrLoading} className="w-full bg-violet-600 hover:bg-violet-700 active:scale-95 text-white font-black py-3.5 rounded-xl text-sm disabled:opacity-60 flex items-center justify-center gap-2 shadow-md transition-all">
                       {payQrLoading
                         ? <><span className="animate-spin">⏳</span> Opening Razorpay...</>
-                        : <>💳 Pay ₹{Number(payModalFor === 'due' ? selectedDueInvoice?.dueAmount : grandTotal).toFixed(2)} via Razorpay</>
+                        : <>💳 Pay ₹{Number(payModalFor === 'due' ? selectedDueInvoice?.dueAmount : payable).toFixed(2)} via Razorpay</>
                       }
                     </button>
                   </div>

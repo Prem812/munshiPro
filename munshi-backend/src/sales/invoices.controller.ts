@@ -47,14 +47,15 @@ export class InvoicesController {
   async history(@MeParam() me: Me, @Query('days') days?: string) {
     const from = addDays(istStart(istDate()), -Math.min(Number(days) || 90, 400));
     const [rows, first] = await Promise.all([
-      this.db.$queryRaw<{ productId: string; day: string; qty: unknown; amount: unknown }[]>`
+      this.db.$queryRaw<{ productId: string; day: string; qty: unknown; amount: unknown; cost: unknown }[]>`
         SELECT i."productId", to_char(v.date + interval '330 minutes', 'YYYY-MM-DD') AS day, SUM(i.quantity - i."returnedQty") AS qty,
-               SUM(i."taxableAmt" * (i.quantity - i."returnedQty") / i.quantity) AS amount
+               SUM(i."taxableAmt" * (i.quantity - i."returnedQty") / i.quantity) AS amount,
+               SUM(i."costAmt" * (i.quantity - i."returnedQty") / i.quantity) AS cost
         FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId"
         WHERE v."adminId" = ${me.shopId} AND v.date >= ${from} GROUP BY 1, 2`,
       this.db.invoice.findFirst({ where: { adminId: me.shopId }, orderBy: { date: 'asc' }, select: { date: true } }),
     ]);
-    return { firstBill: first?.date ?? null, rows: rows.map(r => ({ productId: r.productId, day: r.day, qty: n(r.qty), amount: r2(n(r.amount)) })) };
+    return { firstBill: first?.date ?? null, rows: rows.map(r => ({ productId: r.productId, day: r.day, qty: n(r.qty), amount: r2(n(r.amount)), cost: r2(n(r.cost)) })) };
   }
 
   @Get('invoices/search/:no') @Perm('canBill')

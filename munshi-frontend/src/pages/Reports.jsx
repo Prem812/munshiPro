@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { localMonth } from '../utils/date';
 import { toList } from '../utils/list';
+import { fetchEveryInvoice } from '../api/invoices';
 import * as XLSX from 'xlsx';
 
 const Reports = () => {
@@ -15,14 +16,20 @@ const Reports = () => {
   const [selectedMonth, setSelectedMonth] = useState(localMonth());
 
   useEffect(() => {
-    Promise.all([api.get('/invoices'), api.get('/products')])
-      .then(([invRes, prodRes]) => {
-        setInvoices(toList(invRes.data, 'invoices'));
+    const [y, m] = selectedMonth.split('-').map(Number);
+    if (!y || !m) return;
+    let active = true;                       // a slower answer for the month chosen before must not win
+    setIsLoading(true);
+    Promise.all([fetchEveryInvoice({ dateFrom: `${selectedMonth}-01`, dateTo: `${selectedMonth}-${new Date(y, m, 0).getDate()}` }), api.get('/products')])
+      .then(([list, prodRes]) => {
+        if (!active) return;
+        setInvoices(list);
         setProducts(toList(prodRes.data, 'products'));
       })
-      .catch(() => toast.error("Failed to load data"))
-      .finally(() => setIsLoading(false));
-  }, []);
+      .catch(() => active && toast.error("Failed to load data"))
+      .finally(() => active && setIsLoading(false));
+    return () => { active = false; };
+  }, [selectedMonth]);
 
   const exportGSTR1 = () => {
     if (!selectedMonth) return toast.error("Please select a month first!");

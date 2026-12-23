@@ -38,58 +38,29 @@ const Dashboard = () => {
     else setIsRefreshing(true);
 
     try {
-      const fetches = [
-        canBill ? api.get('/invoices') : Promise.resolve({ data: [] }),
-        canViewInventory       ? api.get('/products') : Promise.resolve({ data: [] }),
-      ];
-
-      const [invoicesRes, productsRes] = await Promise.all(fetches);
-      const invoices = toList(invoicesRes.data, 'invoices');
-      const products = toList(productsRes.data, 'products');
-
-      const cm = new Date().getMonth(), cy = new Date().getFullYear();
-      let monthSales = 0, totalDue = 0, paidCount = 0, partialCount = 0, unpaidCount = 0;
-
-      invoices.forEach(inv => {
-        const d = new Date(inv.date);
-        if (d.getMonth() === cm && d.getFullYear() === cy) monthSales += Number(inv.grandTotal || 0);
-        totalDue += Number(inv.dueAmount || 0);
-        if (inv.paymentStatus === 'PAID')         paidCount++;
-        else if (inv.paymentStatus === 'PARTIAL')  partialCount++;
-        else                                       unpaidCount++;
-      });
-
-      const last7Days = Array.from({ length: 7 }, (_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() - (6 - i));
-        return {
-          dateStr:     d.toDateString(),
-          displayDate: `${d.getDate()} ${d.toLocaleString('default', { month: 'short' })}`,
-          sales:       0,
-        };
-      });
-      invoices.forEach(inv => {
-        const idx = last7Days.findIndex(d => d.dateStr === new Date(inv.date).toDateString());
-        if (idx !== -1) last7Days[idx].sales += Number(inv.grandTotal || 0);
-      });
-
-      const low = products.filter(p => p.minQuantity > 0 && p.stock <= p.minQuantity);
-
+      // Counted by the server over every bill, not only the ones this screen could load
+      const { data } = await api.get('/dashboard/summary');
       setStats({
-        totalProducts:  products.length,
-        totalInvoices:  invoices.length,
-        totalSalesMonth: monthSales,
-        totalDueAmount:  totalDue,
-        lowStockCount:   low.length,
+        totalProducts:   data.totalProducts || 0,
+        totalInvoices:   data.totalInvoices || 0,
+        totalSalesMonth: data.totalSalesMonth || 0,
+        totalDueAmount:  data.totalDueAmount || 0,
+        lowStockCount:   data.lowStockCount || 0,
+        todaySales:      data.todaySales || 0,
+        todayBills:      data.todayBills || 0,
+        expiringBatches: data.expiringBatches || 0,
       });
-      setSalesTrendData(last7Days);
+      setSalesTrendData((data.salesTrend || []).map(d => ({
+        displayDate: new Date(`${d.day}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), sales: d.sales,
+      })));
+      const st = data.paymentStatus || {};
       setPaymentStatusData([
-        { name: 'Fully Paid',    value: paidCount    },
-        { name: 'Partial Paid',  value: partialCount },
-        { name: 'Unpaid (Udhaar)', value: unpaidCount },
+        { name: 'Fully Paid',      value: st.PAID || 0 },
+        { name: 'Partial Paid',    value: st.PARTIAL || 0 },
+        { name: 'Unpaid (Udhaar)', value: st.UNPAID || 0 },
       ].filter(i => i.value > 0));
-      setRecentInvoices(invoices.slice(0, 6));
-      setLowStockItems(low.slice(0, 5));
+      setRecentInvoices(toList(data.recentInvoices));
+      setLowStockItems(toList(data.lowStockItems).slice(0, 5));
     } catch (err) {
       console.error('[Dashboard] fetch error:', err);
     } finally {
@@ -175,6 +146,9 @@ const Dashboard = () => {
           )}
         </div>
       </div>
+      {!isLoading && stats.expiringBatches > 0 && (
+        <Link to="/smart-inventory" className="block bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-xl px-4 py-3 text-orange-700 dark:text-orange-400 text-sm font-medium"><strong>{stats.expiringBatches} batch</strong> 30 din me expire honge ya ho chuke hain.</Link>
+      )}
       {!isLoading && stats.lowStockCount > 0 && (
         <div className="flex items-center gap-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl px-4 py-3">
           <AlertTriangle size={16} className="text-amber-600 flex-shrink-0"/>
@@ -183,7 +157,7 @@ const Dashboard = () => {
         </div>
       )}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard title="Monthly Sales" icon={<IndianRupee size={20} className="text-blue-600"/>} value={fmt(stats.totalSalesMonth)} subtitle="This month" bgClass="bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800" colorClass="bg-blue-50 dark:bg-blue-900/30" to="/billing" />
+        <StatCard title="Monthly Sales" icon={<IndianRupee size={20} className="text-blue-600"/>} value={fmt(stats.totalSalesMonth)} subtitle={`Aaj ${fmt(stats.todaySales)} · ${stats.todayBills || 0} bill`} bgClass="bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800" colorClass="bg-blue-50 dark:bg-blue-900/30" to="/billing" />
         <StatCard title="Total Due" icon={<Clock size={20} className="text-red-500"/>} value={fmt(stats.totalDueAmount)} subtitle="Udhaar baaki" bgClass="bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800" colorClass="bg-red-50 dark:bg-red-900/30" to="/billing" />
         <StatCard title="Products" icon={<Package size={20} className="text-emerald-600"/>} value={stats.totalProducts} subtitle={stats.lowStockCount > 0 ? `${stats.lowStockCount} low stock` : 'All stocked'} bgClass="bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800" colorClass="bg-emerald-50 dark:bg-emerald-900/30" to="/inventory" />
         <StatCard title="Total Bills" icon={<Receipt size={20} className="text-violet-600"/>} value={stats.totalInvoices} subtitle="All time" bgClass="bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800" colorClass="bg-violet-50 dark:bg-violet-900/30" to="/billing" />

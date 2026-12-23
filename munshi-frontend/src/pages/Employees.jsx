@@ -80,6 +80,13 @@ const downloadSalaryPDF = (slip, empName, firmName = 'munshiPro') => {
   doc.save(`salary-${empName.replace(/\s+/g, '-')}-${slip.month}-${slip.year}.pdf`);
 };
 
+const PERMISSIONS = [
+  ['canViewDashboard', 'Dashboard dekhna'], ['canBill', 'Bill banana, wapsi, udhaar lena'], ['canGiveDiscount', 'Discount dena'], ['canEditRate', 'Bill me rate badalna'],
+  ['canViewInventory', 'Stock dekhna'], ['canManageInventory', 'Stock aur product badalna'], ['canViewCustomers', 'Customer dekhna'], ['canViewOrders', 'Online order'],
+  ['canManageCoupons', 'Coupon banana'], ['canManagePurchases', 'Purchase, supplier, kharid daam'], ['canManageExpenses', 'Kharcha likhna'], ['canViewReports', 'Saare bill dekhna'],
+];
+const DEFAULT_PERMISSIONS = { canViewDashboard: true, canBill: true, canViewInventory: true, canViewCustomers: true };
+
 const STATUS_COLORS = {
   PRESENT:  { bg: 'bg-green-100 dark:bg-green-900/30',  text: 'text-green-700 dark:text-green-400',  label: 'Present'  },
   ABSENT:   { bg: 'bg-red-100 dark:bg-red-900/30',    text: 'text-red-700 dark:text-red-400',    label: 'Absent'   },
@@ -103,8 +110,9 @@ export default function Employees() {
   const [form, setForm]         = useState({
     name: '', mobile: '', designation: '', department: '',
     monthlySalary: '', joiningDate: '', address: '',
-    bankAccount: '', panNumber: '',
+    bankAccount: '', panNumber: '', password: '', permissions: DEFAULT_PERMISSIONS,
   });
+  const [newLogin, setNewLogin] = useState(null);
   const [attDate, setAttDate]   = useState(localDate(now));
   const [attRows, setAttRows]   = useState({});
   const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
@@ -129,8 +137,9 @@ export default function Employees() {
   });
   const createMut = useMutation({
     mutationFn: (data) => api.post('/employees', data).then(r => r.data),
-    onSuccess: () => {
+    onSuccess: (emp) => {
       toast.success('Employee add ho gaya! 🎉');
+      if (emp?.tempPassword) setNewLogin({ name: emp.user?.name, mobile: emp.user?.mobile, password: emp.tempPassword });
       qc.invalidateQueries({ queryKey: ['employees'] });
       setShowForm(false);
       resetForm();
@@ -198,7 +207,7 @@ export default function Employees() {
   const resetForm = () => setForm({
     name: '', mobile: '', designation: '', department: '',
     monthlySalary: '', joiningDate: '', address: '',
-    bankAccount: '', panNumber: '',
+    bankAccount: '', panNumber: '', password: '', permissions: DEFAULT_PERMISSIONS,
   });
 
   const handleEditClick = (emp) => {
@@ -213,6 +222,8 @@ export default function Employees() {
       address:       emp.address          || '',
       bankAccount:   emp.bankAccount      || '',
       panNumber:     emp.panNumber        || '',
+      password:      '',
+      permissions:   emp.permissions      || {},
     });
     setShowForm(true);
   };
@@ -247,6 +258,9 @@ export default function Employees() {
   const totalPaid    = salaryList.filter(s => s.isPaid).reduce((sum, s) => sum + (s.netPayable || 0), 0);
   return (
     <div className="max-w-7xl mx-auto space-y-4 pb-10 transition-colors">
+      {newLogin && <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-sm flex flex-wrap items-center gap-3">
+        <span>{newLogin.name} ka login: mobile <b className="font-mono">{newLogin.mobile}</b>, password <b className="font-mono">{newLogin.password}</b>. Ye dobara nahi dikhega.</span>
+        <button onClick={() => navigator.clipboard?.writeText(`munshiPro login\nMobile: ${newLogin.mobile}\nPassword: ${newLogin.password}`).then(() => toast.success('Copy ho gaya'))} className="font-bold underline">Copy</button><button onClick={() => setNewLogin(null)} className="font-bold underline">Theek hai</button></div>}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 transition-colors">
@@ -583,12 +597,16 @@ export default function Employees() {
                 <label className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-1 block transition-colors">Address</label>
                 <textarea value={form.address} onChange={e => setForm(p => ({ ...p, address: e.target.value }))} placeholder="Ghar ka address" rows={2} className="w-full px-3 py-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-blue-500 dark:focus:border-blue-400 placeholder-slate-400 dark:placeholder-slate-500 hover:border-slate-300 dark:hover:border-slate-600 resize-none transition-colors" />
               </div>
-              {!editing && (
-                <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl p-3 transition-colors">
-                  <p className="text-xs text-amber-700 dark:text-amber-400 font-bold transition-colors">ⓘ Default password: Mobile number hi hoga</p>
-                  <p className="text-xs text-amber-600 dark:text-amber-500 mt-1 transition-colors">Employee pehli login ke baad password change kar sakta hai</p>
-                </div>
-              )}
+              <div>
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-1 block">{editing ? 'Naya password (khaali chhodein to purana rahega)' : 'Login password (khaali chhodein to apne aap banega)'}</label>
+                <input type="text" autoComplete="off" value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} placeholder="Kam se kam 8 akshar" className="w-full px-3 py-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-blue-500"/>
+              </div>
+              <fieldset className="border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+                <legend className="text-xs font-bold text-slate-600 dark:text-slate-300 px-1">Kya-kya kar sakta hai</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">{PERMISSIONS.map(([k, l]) => (
+                  <label key={k} className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200"><input type="checkbox" checked={!!form.permissions?.[k]} onChange={e => setForm(p => ({ ...p, permissions: { ...p.permissions, [k]: e.target.checked } }))}/> {l}</label>
+                ))}</div>
+              </fieldset>
             </div>
             <div className="flex gap-3 p-5 border-t border-slate-100 dark:border-slate-800 transition-colors">
               <button onClick={() => { setShowForm(false); setEditing(null); resetForm(); }} className="flex-1 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors" > Ruk Jao </button>

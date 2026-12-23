@@ -4,7 +4,7 @@ import { n, r2 } from '../common/num.js';
 import { addDays } from '../common/time.js';
 import { Me, MeParam, Perm, Roles, Zod } from '../core/http.js';
 import { PlanService } from '../core/plan.service.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, Tx } from '../core/prisma.service.js';
 import { RazorpayService } from '../core/razorpay.service.js';
 import { BillingService } from './billing.service.js';
 
@@ -53,10 +53,28 @@ export class PaymentsController {
   async qr(@MeParam() me: Me, @Param('id') id: string) {
     const i = await this.invoice(me, id);
     if (n(i.dueAmount) <= 0) throw new BadRequestException('Is bill par kuch baaki nahi hai');
-    return this.rzp.qr(i.adminId, n(i.dueAmount), i.partyName, i.invoiceNumber);
+    return this.rzp.qr(i.adminId, n(i.dueAmount), i.partyName, i.invoiceNumber, i.id);
   }
+  /** Gateway money onto a bill. More than is due (paid in cash meanwhile) is reported to the owner. */
+  private async receive(tx: Tx, me: Me, invoiceId: string, paid: number, paymentId: string) {
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    const use = Math.min(n(inv.dueAmount), paid);
+    if (use > 0) await this.billing.pay(me, invoiceId, { amount: use, mode: 'RAZORPAY', referenceNo: paymentId, gatewayId: paymentId }, tx);
+    if (paid > use) await tx.notification.create({ data: { adminId: me.shopId, type: 'BILL_CHECK', title: 'Zyada payment mila', message: `${inv.invoiceNumber}: ₹${r2(paid - use)} zyada online aaya, lautana hai` } });
+  }
+
   @Get('payments/invoice/:id/status') @Roles(...everyone) @Perm('canBill')
-  async status(@MeParam() me: Me, @Param('id') id: string) { const i = await this.invoice(me, id); return { paymentStatus: i.paymentStatus, dueAmount: i.dueAmount }; }
+  async status(@MeParam() me: Me, @Param('id') id: string) { let i = await this.invoice(me, id);
+    for (const p of await this.rzp.paidQrs(i.adminId, i.id)) {
+      const shop = await this.db.user.findUniqueOrThrow({ where: { id: i.adminId } });
+      await this.db.atomic(async tx => {
+        // Two screens may ask at the same moment: only one of them claims the payment
+        const { count } = await tx.paymentOrder.updateMany({ where: { id: p.id, status: 'CREATED' }, data: { status: 'PAID', gatewayPaymentId: p.paymentId } });
+        if (count) await this.receive(tx, { ...me, shopId: i.adminId, shop }, i.id, p.amount, p.paymentId);
+      });
+      i = await this.invoice(me, id);
+    }
+    return { paymentStatus: i.paymentStatus, dueAmount: i.dueAmount }; }
 
   @Post('payments/invoice/verify') @HttpCode(200) @Roles(...everyone) @Perm('canBill')
   async verifyInvoice(@MeParam() me: Me, @Body(new Zod(proof)) b: z.infer<typeof proof>) {
@@ -66,10 +84,7 @@ export class PaymentsController {
     const keys = await this.rzp.shopKeys(inv.adminId), shop = await this.db.user.findUniqueOrThrow({ where: { id: inv.adminId } });
     return this.db.atomic(async tx => {
       const got = await this.rzp.confirm(tx, keys, inv.adminId, ['INVOICE'], { orderId: b.razorpayOrderId, paymentId: b.razorpayPaymentId, signature: b.razorpaySignature });
-      const due = n((await tx.invoice.findUniqueOrThrow({ where: { id: inv.id } })).dueAmount);
-      const use = Math.min(due, got.paid);
-      if (use > 0) await this.billing.pay({ ...me, shopId: inv.adminId, shop }, inv.id, { amount: use, mode: 'RAZORPAY', referenceNo: b.razorpayPaymentId, gatewayId: b.razorpayPaymentId }, tx);
-      if (got.paid > use) await tx.notification.create({ data: { adminId: inv.adminId, type: 'BILL_CHECK', title: 'Zyada payment mila', message: `${inv.invoiceNumber}: ₹${r2(got.paid - use)} zyada online aaya, lautana hai` } });
+      await this.receive(tx, { ...me, shopId: inv.adminId, shop }, inv.id, got.paid, b.razorpayPaymentId);
       return { success: true, message: 'Payment mil gaya' };
     });
   }

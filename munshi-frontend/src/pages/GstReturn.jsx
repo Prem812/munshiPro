@@ -173,6 +173,16 @@ export default function GstReturn({ user }) {
     if (tab === 'superadmin' && isSuperAdmin) fetchAllAdmins();
   }, [tab, month, quarter, year]);
 
+  const downloadJson = async () => {
+    try {
+      const { data } = await api.get(`/gst-return/gstr1-json?month=${month}`, { responseType: 'blob' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(data); a.download = `GSTR1_${month}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      toast.success('gst.gov.in > Returns > GSTR-1 > Prepare Offline me upload karein. Submit se pehle CA se check karayein.', { duration: 9000 });
+    } catch { toast.error('JSON nahi bana. Settings me GSTIN check karein.'); }
+  };
+
   const downloadCsv = async () => {
     try {
       const resp = await api.get(`/gst-return/download-csv?month=${month}`, { responseType: 'blob' });
@@ -271,14 +281,17 @@ export default function GstReturn({ user }) {
         </div>
       )}
       <div className="max-w-6xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 transition-colors"><Receipt className="text-green-600 dark:text-green-500" size={26}/> GST Returns</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 transition-colors">Indian FY {currentFY()} — Auto-generated from your invoices</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {(tab === 'gstr3b' || tab === 'gstr1') && (
               <input type="month" value={month} max={curMonth()} onChange={e => setMonth(e.target.value)} className="text-sm border dark:border-slate-700 rounded-lg px-3 py-2 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 dark:[color-scheme:dark] outline-none transition-colors"/>
+            )}
+            {tab === 'gstr1' && isAdmin && (
+              <button onClick={downloadJson} className="flex items-center gap-1.5 bg-green-600 hover:bg-green-700 text-white text-sm font-bold px-4 py-2 rounded-lg"><Download size={15}/> Portal JSON</button>
             )}
             {tab === 'gstr1' && (
               <button onClick={downloadCsv} className="flex items-center gap-1.5 bg-slate-700 dark:bg-slate-700 text-white text-sm font-bold px-4 py-2 rounded-lg hover:bg-slate-800 dark:hover:bg-slate-600 transition-colors">
@@ -345,6 +358,9 @@ export default function GstReturn({ user }) {
                   <StatCard label="Total Tax" value={fmt(gstr3b.totalTax)} color="orange" icon={BarChart3} sub={`CGST ${fmt(gstr3b.totalCgst)} + SGST ${fmt(gstr3b.totalSgst)} + IGST ${fmt(gstr3b.totalIgst)}`}/>
                   <StatCard label="B2B Taxable" value={fmt(gstr3b.b2bTaxable)} color="purple" icon={Building2} sub={`B2C: ${fmt(gstr3b.b2cTaxable)}`}/>
                 </div>
+                {gstr3b.itc && <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-sm text-emerald-900 dark:text-emerald-200">
+                  <b>Kharid par diya GST (ITC): {fmt(gstr3b.itc.total)}</b> — CGST {fmt(gstr3b.itc.cgst)}, SGST {fmt(gstr3b.itc.sgst)}, IGST {fmt(gstr3b.itc.igst)}. Sirf GSTIN wale supplier ke bill. Claim se pehle GSTR-2B se milayein.
+                </div>}
                 <div className="bg-white dark:bg-slate-900 rounded-xl border dark:border-slate-800 overflow-hidden transition-colors">
                   <div className="px-5 py-3 border-b dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 transition-colors">
                     <h3 className="font-black text-slate-700 dark:text-slate-200">Table 3.1 — Outward Taxable Supplies</h3>
@@ -375,6 +391,13 @@ export default function GstReturn({ user }) {
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400 dark:text-slate-500">—</td>
                           <td className="px-4 py-2.5 text-right font-mono text-purple-600 dark:text-purple-400">{fmt(gstr3b.totalIgst)}</td>
                         </tr>
+                        {gstr3b.nilTaxable > 0 && (
+                          <tr>
+                            <td className="px-4 py-2.5 text-slate-700 dark:text-slate-200">0% GST wala maal — 3.1(c)</td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-800 dark:text-slate-100">{fmt(gstr3b.nilTaxable)}</td>
+                            <td colSpan={3}></td>
+                          </tr>
+                        )}
                         <tr className="bg-slate-50 dark:bg-slate-800/50 font-black text-slate-800 dark:text-slate-100 transition-colors border-t border-slate-200 dark:border-slate-700">
                           <td className="px-4 py-2.5">TOTAL</td>
                           <td className="px-4 py-2.5 text-right font-mono">{fmt(gstr3b.totalTaxable)}</td>
@@ -445,7 +468,7 @@ export default function GstReturn({ user }) {
                   <div className="bg-white dark:bg-slate-900 rounded-xl border dark:border-slate-800 overflow-hidden transition-colors">
                     <button className="w-full px-5 py-3 border-b dark:border-slate-800 bg-green-50 dark:bg-green-900/20 text-left flex items-center justify-between transition-colors"
                       onClick={() => toggleExpanded('b2cs')}>
-                      <span className="font-black text-green-800 dark:text-green-400 flex items-center gap-2 transition-colors"><Home size={14}/> B2CS — Unregistered Buyers &lt;₹2.5L ({gstr1.b2cs.length})</span>
+                      <span className="font-black text-green-800 dark:text-green-400 flex items-center gap-2 transition-colors"><Home size={14}/> B2CS — Unregistered Buyers ({gstr1.b2cs.length})</span>
                       {expanded.b2cs ? <ChevronDown size={14} className="text-green-800 dark:text-green-400"/> : <ChevronRight size={14} className="text-green-800 dark:text-green-400"/>}
                     </button>
                     {expanded.b2cs && (
@@ -468,6 +491,12 @@ export default function GstReturn({ user }) {
                     )}
                   </div>
                 )}
+                {[['b2cl', 'B2CL — doosre state ke bade bill (₹1 lakh se upar)'], ['creditNotes', 'Credit note (wapsi)']].map(([k, title]) => gstr1[k]?.length > 0 && (
+                  <div key={k} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+                    <p className="font-black text-sm text-slate-700 dark:text-slate-200 mb-2">{title} ({gstr1[k].length})</p>
+                    <div className="overflow-x-auto"><table className="w-full text-xs text-slate-700 dark:text-slate-300"><tbody>{gstr1[k].map(x => <tr key={x.number || x.invoiceNumber} className="border-t border-slate-100 dark:border-slate-800"><td className="py-1.5 font-mono font-bold">{x.number || x.invoiceNumber}</td><td>{x.date || x.invoiceDate}</td><td>{x.partyName}</td><td>{x.number ? `Bill ${x.invoiceNumber}` : x.placeOfSupply}</td><td className="text-right">{fmt(x.taxable ?? x.taxableValue)}</td><td className="text-right font-bold">{fmt(x.total ?? x.grandTotal)}</td></tr>)}</tbody></table></div>
+                  </div>
+                ))}
                 {gstr1.hsnSummary?.length > 0 && (
                   <div className="bg-white dark:bg-slate-900 rounded-xl border dark:border-slate-800 overflow-hidden transition-colors">
                     <button className="w-full px-5 py-3 border-b dark:border-slate-800 bg-purple-50 dark:bg-purple-900/20 text-left flex items-center justify-between transition-colors"

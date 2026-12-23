@@ -10,7 +10,6 @@ import api from '../api/axiosConfig';
 import { localDate } from '../utils/date';
 import { toList } from '../utils/list';
 
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
 const ManageShops = () => {
   const [shops, setShops]         = useState([]);
@@ -28,7 +27,8 @@ const ManageShops = () => {
   const [showStopModal, setShowStopModal]   = useState(false);
   const [stopStep, setStopStep]             = useState('confirm');
   const [otpValue, setOtpValue]             = useState('');
-  const [sessionOtp, setSessionOtp]         = useState('');
+  const [confirmBy, setConfirmBy]           = useState('otp');   // or 'password'
+  const [confirmNote, setConfirmNote]       = useState('');
   const [otpError, setOtpError]             = useState('');
   const [otpSending, setOtpSending]         = useState(false);
   const [isMaintenance, setIsMaintenance]   = useState(false);
@@ -101,48 +101,35 @@ const ManageShops = () => {
   const handleSendOtp = async () => {
     setOtpSending(true);
     setOtpError('');
-    const otp = generateOTP();
-    setSessionOtp(otp);
     try {
-      await api.post('/users/superadmin/send-otp', { otp, action: isMaintenance ? 'RESUME' : 'STOP' });
-      toast.success('OTP sent via WhatsApp & Email!');
+      // The server makes and checks the code. Without SMS/email set up it asks for the password instead.
+      const { data } = await api.post('/users/superadmin/send-otp');
+      setConfirmBy(data.via === 'PASSWORD' ? 'password' : 'otp');
+      setConfirmNote(data.message);
+      setOtpValue('');
       setStopStep('verify');
-    } catch {
-      if (import.meta.env.DEV) {
-        toast(`Dev mode — OTP: ${otp}`, { icon: '🔑', duration: 10000 });
-        setStopStep('verify');
-      } else {
-        setSessionOtp('');
-        toast.error('OTP nahi bheja ja saka. Thodi der baad try karein.');
-      }
-    } finally { setOtpSending(false); }
+    } catch (e) { toast.error(e.response?.data?.message || 'OTP nahi bheja ja saka. Thodi der baad try karein.'); } finally { setOtpSending(false); }
   };
 
   const handleVerifyOtp = async () => {
-    if (!sessionOtp || otpValue.trim() !== sessionOtp) {
-      setOtpError('Wrong OTP. Please try again.');
-      setOtpValue('');
-      return;
-    }
     try {
       const newMode = !isMaintenance;
-      await api.patch('/users/superadmin/maintenance', { enabled: newMode });
+      await api.patch('/users/superadmin/maintenance', { enabled: newMode, [confirmBy]: otpValue });
       setIsMaintenance(newMode);
       setStopStep('done');
       setTimeout(() => {
         setShowStopModal(false);
         setStopStep('confirm');
         setOtpValue('');
-        setSessionOtp('');
       }, 2200);
-    } catch { toast.error('Failed to toggle maintenance'); }
+    } catch (e) { setOtpError(e.response?.data?.message || 'Nahi hua'); setOtpValue(''); }
   };
 
   const openStopModal = () => {
     setStopStep('confirm');
     setOtpValue('');
     setOtpError('');
-    setSessionOtp('');
+    
     setShowStopModal(true);
   };
 
@@ -412,23 +399,20 @@ const ManageShops = () => {
                   <div className="w-20 h-20 bg-blue-50 dark:bg-blue-900/30 rounded-2xl flex items-center justify-center mx-auto mb-4 transition-colors">
                     <Shield size={38} className="text-blue-600 dark:text-blue-400 transition-colors"/>
                   </div>
-                  <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 transition-colors">Enter OTP</h2>
-                  <p className="text-slate-500 dark:text-slate-400 text-sm mt-2 transition-colors">Sent to your WhatsApp & Email</p>
-                  <div className="flex justify-center gap-3 mt-3">
-                    <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-100 dark:border-emerald-800/50 px-3 py-1.5 rounded-full transition-colors"><MessageSquare size={12}/> WhatsApp</span>
-                    <span className="flex items-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 border border-blue-100 dark:border-blue-800/50 px-3 py-1.5 rounded-full transition-colors"><Mail size={12}/> Email</span>
-                  </div>
+                  <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 transition-colors">{confirmBy === 'password' ? 'Apna password daalein' : 'Enter OTP'}</h2>
+                  <p className="text-slate-500 dark:text-slate-400 text-sm mt-2 transition-colors">{confirmNote}</p>
+                  
                 </div>
                 <div className="space-y-2">
-                  <input type="text" maxLength={6} autoFocus value={otpValue}
-                    onChange={e => { setOtpValue(e.target.value.replace(/\D/g,'').slice(0,6)); setOtpError(''); }}
+                  <input type={confirmBy === 'password' ? 'password' : 'text'} autoFocus value={otpValue} aria-label={confirmBy === 'password' ? 'Password' : 'OTP'}
+                    onChange={e => { setOtpValue(confirmBy === 'password' ? e.target.value : e.target.value.replace(/\D/g,'').slice(0,6)); setOtpError(''); }}
                     placeholder="● ● ● ● ● ●"
                     className={`w-full bg-white dark:bg-slate-900 text-center text-3xl font-black tracking-[0.6em] py-5 border-2 rounded-2xl outline-none transition-all ${otpError ? 'border-red-400 dark:border-red-600 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400' : 'border-slate-200 dark:border-slate-700 focus:border-blue-500 dark:focus:border-blue-400 text-slate-800 dark:text-slate-100'}`}/>
                   {otpError && <p className="text-red-500 dark:text-red-400 text-xs text-center font-bold transition-colors">{otpError}</p>}
                 </div>
                 <div className="flex gap-3">
                   <button onClick={() => setStopStep('confirm')} className="flex-1 py-3.5 border-2 border-slate-200 dark:border-slate-700 rounded-2xl font-black text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">Back</button>
-                  <button onClick={handleVerifyOtp} disabled={otpValue.length !== 6}
+                  <button onClick={handleVerifyOtp} disabled={confirmBy === 'password' ? !otpValue : otpValue.length !== 6}
                     className="flex-1 py-3.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition-colors">
                     <CheckCircle size={16}/> Verify & Confirm
                   </button>

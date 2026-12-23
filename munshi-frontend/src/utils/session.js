@@ -24,13 +24,8 @@ export const clearSession = () => {
   announce();
 };
 
-/**
- * Shop address for printed bills. The backend profile has no address field yet,
- * so it is kept on this device per login.
- */
-const addressKey = () => `munshi_shop_address_${getUser().id || ''}`;
-export const getShopAddress = () => { try { return localStorage.getItem(addressKey()) || ''; } catch { return ''; } };
-export const setShopAddress = (v) => { try { localStorage.setItem(addressKey(), v.trim()); return true; } catch { return false; } };
+/** The shop address used to be kept on each device. Offered once in Settings so it can be saved to the shop's profile. */
+export const takeOldShopAddress = () => { try { return localStorage.getItem(`munshi_shop_address_${getUser().id || ''}`) || ''; } catch { return ''; } };
 
 /** Landing page for a user, including the first-login setup screens. */
 export const homePath = (user = getUser()) => {

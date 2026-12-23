@@ -43,7 +43,7 @@ const CustomerSettings = () => {
 
   const isPasswordValid =
     passwords.old.length >= 1 &&
-    passwords.new.length >= 6 &&
+    passwords.new.length >= 8 &&
     passwords.new === passwords.confirm;
 
   const states = [

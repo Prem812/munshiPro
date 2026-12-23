@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
+import PurchaseForm from '../components/PurchaseForm';
 import toast from 'react-hot-toast';
 
 // ─── Type config ──────────────────────────────────────────────────────────────
@@ -25,6 +26,9 @@ const MOVEMENT_TYPES = {
   EXPIRY_WASTE:         { label: 'Expiry / Waste',    color: 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'      },
   MANUAL_ADJUSTMENT:    { label: 'Manual Adjustment', color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'    },
   TRANSFER_IN:          { label: 'Transfer In',       color: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400'      },
+  RETURN_TO_SUPPLIER:   { label: 'Supplier ko wapas', color: 'bg-orange-200 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300' },
+  CHALLAN_OUT:          { label: 'Challan (maal gaya)', color: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400' },
+  CHALLAN_IN:           { label: 'Challan wapas',     color: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400' },
   TRANSFER_OUT:         { label: 'Transfer Out',      color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'  },
 };
 const STOCK_IN_OPTIONS  = ['PURCHASE_INWARD','RETURN_FROM_CUSTOMER','OPENING_STOCK','MANUAL_ADJUSTMENT'];
@@ -61,6 +65,7 @@ function StockInModal({ products, locations, onClose, onSuccess, prefill=null })
   const [referenceNo, setRef]     = useState('');
   const [batchNo, setBatch]       = useState('');
   const [reason, setReason]       = useState('');
+  const [expiry, setExpiry]       = useState('');
   const [unitCost, setUnitCost]   = useState('');
   const [busy, setBusy]           = useState(false);
 
@@ -86,7 +91,7 @@ function StockInModal({ products, locations, onClose, onSuccess, prefill=null })
         await api.post(`/products/${productId}/stock-in`,{
           type, qty:parseFloat(row.qty), locationId:row.locationId,
           referenceNo:referenceNo||undefined, batchNo:batchNo||undefined,
-          reason:reason||undefined, unitCost:unitCost?parseFloat(unitCost):undefined,
+          reason:reason||undefined, unitCost:unitCost?parseFloat(unitCost):undefined, expiryDate:expiry||undefined,
         });
       }
       toast.success(`✓ ${totalQty} units added across ${valid.length} location(s)`);
@@ -137,6 +142,8 @@ function StockInModal({ products, locations, onClose, onSuccess, prefill=null })
           {rows.length>1 && totalQty>0 && <p className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold text-right mt-1 transition-colors">Total: +{totalQty} units</p>}
         </div>
 
+        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">Expiry date (agar hai)
+          <input type="date" value={expiry} onChange={e=>setExpiry(e.target.value)} className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none"/></label>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1 transition-colors">Unit Cost (₹)</label>
@@ -515,115 +522,6 @@ function LedgerModal({ supplierId, onClose }) {
   );
 }
 
-// ─── Purchase Bill Modal ──────────────────────────────────────────────────────
-function PurchaseBillModal({ bill, suppliers, products, onClose, onSuccess }) {
-  const [form, setForm] = useState({
-    id:bill?.id||null, invoiceNumber:bill?.invoiceNumber||'', supplierId:bill?.supplierId||'',
-    paidAmount:bill?.paidAmount||0,
-    items: bill?.items?.map(i=>({productId:i.productId,name:i.product?.name||i.name,quantity:i.quantity,rate:i.rate}))||[],
-    orderListIds:[]
-  });
-  const [search, setSearch] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const addItem = prod => {
-    if (form.items.find(i=>i.productId===prod.id)) return toast.error('Already added');
-    setForm(f=>({...f,items:[...f.items,{productId:prod.id,name:prod.name,quantity:1,rate:prod.purchasePrice||0}]}));
-  };
-  const removeItem = idx => setForm(f=>({...f,items:f.items.filter((_,i)=>i!==idx)}));
-  const updateItem = (idx,field,val) => setForm(f=>({...f,items:f.items.map((x,i)=>i===idx?{...x,[field]:Number(val)}:x)}));
-
-  const total = form.items.reduce((s,i)=>s+(i.quantity*i.rate),0);
-
-  const submit = async () => {
-    if (!form.invoiceNumber||!form.supplierId||form.items.length===0) return toast.error('Fill all required fields');
-    setBusy(true);
-    try {
-      if (form.id) await api.put(`/purchases/${form.id}`,{...form,totalAmount:total});
-      else await api.post('/purchases',{...form,totalAmount:total});
-      toast.success('Bill saved & stock inwarded!'); onSuccess();
-    } catch(e){ toast.error(e?.response?.data?.message||'Failed'); } finally { setBusy(false); }
-  };
-
-  const filteredProds = products.filter(p=>p.name.toLowerCase().includes(search.toLowerCase())).slice(0,10);
-
-  return (
-    <Modal title={form.id?'Edit Purchase Bill':'New Purchase Bill'} onClose={onClose} width="max-w-4xl">
-      <div className="flex flex-col lg:flex-row gap-5 transition-colors">
-        {/* Left: Bill details + product search */}
-        <div className="w-full lg:w-1/3 space-y-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1 transition-colors">Invoice Number *</label>
-            <input type="text" placeholder="INV-001" value={form.invoiceNumber} onChange={e=>setForm(f=>({...f,invoiceNumber:e.target.value}))}
-              className="w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-emerald-400 font-bold transition-colors"/>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1 transition-colors">Supplier *</label>
-            <select value={form.supplierId} onChange={e=>setForm(f=>({...f,supplierId:e.target.value}))}
-              className="w-full bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-emerald-400 transition-colors">
-              <option value="">Select supplier...</option>
-              {suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </div>
-          <div className="border-t border-slate-100 dark:border-slate-800 pt-3 transition-colors">
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 transition-colors">Add Products</label>
-            <div className="relative mb-2">
-              <Search size={14} className="absolute left-3 top-2.5 text-slate-400 dark:text-slate-500 transition-colors"/>
-              <input type="text" placeholder="Search product..." value={search} onChange={e=>setSearch(e.target.value)}
-                className="w-full pl-9 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-400 transition-colors"/>
-            </div>
-            <div className="max-h-48 overflow-y-auto space-y-1 border border-slate-100 dark:border-slate-800 rounded-xl p-1.5 bg-slate-50 dark:bg-slate-800/50 custom-scrollbar transition-colors">
-              {filteredProds.map(p=>(
-                <div key={p.id} onClick={()=>addItem(p)} className="flex justify-between items-center p-2 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-lg hover:border-emerald-300 dark:hover:border-emerald-700/50 cursor-pointer transition-colors text-slate-800 dark:text-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold truncate pr-2">{p.name}</span>
-                  <span className="text-emerald-600 dark:text-emerald-500 text-lg font-bold leading-none flex-shrink-0">+</span>
-                </div>
-              ))}
-              {search&&filteredProds.length===0&&<p className="text-xs text-slate-400 dark:text-slate-500 text-center py-3 transition-colors">No products found</p>}
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Bill items */}
-        <div className="w-full lg:w-2/3 flex flex-col">
-          <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2 pb-2 border-b border-slate-100 dark:border-slate-800 transition-colors">Bill Items</h3>
-          <div className="space-y-2 flex-1 max-h-64 overflow-y-auto custom-scrollbar pr-2">
-            {form.items.length===0 ? <p className="text-sm text-slate-400 dark:text-slate-500 text-center py-8 transition-colors">No items added yet</p> :
-             form.items.map((item,idx)=>(
-               <div key={idx} className="flex gap-2 items-center bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors">
-                 <span className="flex-1 text-sm font-semibold text-slate-800 dark:text-slate-200 truncate transition-colors">{item.name}</span>
-                 <div className="flex flex-col items-center">
-                   <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase mb-0.5 transition-colors">Qty</label>
-                   <input type="number" value={item.quantity} onChange={e=>updateItem(idx,'quantity',e.target.value)} className="w-16 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg p-1.5 text-xs font-bold text-center outline-none focus:ring-1 focus:ring-emerald-400 transition-colors"/>
-                 </div>
-                 <div className="flex flex-col items-end">
-                   <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase mb-0.5 transition-colors">Rate ₹</label>
-                   <input type="number" value={item.rate} onChange={e=>updateItem(idx,'rate',e.target.value)} className="w-20 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg p-1.5 text-xs font-bold text-right outline-none focus:ring-1 focus:ring-emerald-400 transition-colors"/>
-                 </div>
-                 <div className="flex flex-col items-end w-20">
-                   <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase mb-0.5 transition-colors">Total</label>
-                   <span className="text-sm font-black text-emerald-700 dark:text-emerald-500 transition-colors">₹{fmt(item.quantity*item.rate)}</span>
-                 </div>
-                 <button onClick={()=>removeItem(idx)} className="text-red-400 dark:text-red-500 hover:text-red-600 dark:hover:text-red-400 p-1 mt-3 transition-colors"><Trash2 size={14}/></button>
-               </div>
-             ))
-            }
-          </div>
-          {form.items.length>0&&(
-            <div className="mt-3 p-3 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/50 rounded-xl flex justify-between items-center transition-colors">
-              <span className="font-semibold text-emerald-800 dark:text-emerald-500 text-sm transition-colors">Total Invoice:</span>
-              <span className="text-xl font-black text-emerald-700 dark:text-emerald-400 transition-colors">₹{fmt(total)}</span>
-            </div>
-          )}
-          <button onClick={submit} disabled={busy} className="w-full mt-3 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors">
-            <Save size={15}/>{busy?'Saving...':(form.orderListIds.length>0?'Inward Batch & Save':'Save Purchase Bill')}
-          </button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function StockMovements() {
   const [tab,        setTab]        = useState('movements');
@@ -768,7 +666,7 @@ export default function StockMovements() {
   };
   const deleteBill = async id => {
     if(!window.confirm('Delete this bill? Stock will be reversed.')) return;
-    try { await api.delete(`/purchases/${id}`); toast.success('Bill deleted'); fetchPurchases(); } catch { toast.error('Failed'); }
+    try { await api.delete(`/purchases/${id}`); toast.success('Bill deleted'); fetchPurchases(); } catch(e) { toast.error(e.response?.data?.message||'Failed',{duration:6000}); }
   };
 
   // ─── Selection helpers ───────────────────────────────────────────────────────
@@ -1176,7 +1074,7 @@ export default function StockMovements() {
       {showBatch && <BatchRestockModal selectedProducts={selItems} locations={locations} onClose={()=>setShowBatch(false)} onSuccess={onSuccess}/>}
       {showSupplier && <SupplierModal supplier={editSupplier} onClose={()=>{setShowSupplier(false);setEditSupplier(null);}} onSuccess={onSuccess}/>}
       {showLedger && ledgerSupId && <LedgerModal supplierId={ledgerSupId} onClose={()=>{setShowLedger(false);setLedgerSupId(null);}}/>}
-      {showBill && <PurchaseBillModal bill={editBill} suppliers={suppliers} products={products} onClose={()=>{setShowBill(false);setEditBill(null);}} onSuccess={onSuccess}/>}
+      {showBill && <PurchaseForm bill={editBill} suppliers={suppliers} products={products} onClose={()=>{setShowBill(false);setEditBill(null);}} onSaved={onSuccess}/>}
 
       {/* View Bill */}
       {viewBill && (

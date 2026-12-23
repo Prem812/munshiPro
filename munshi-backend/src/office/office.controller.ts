@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { n, r2 } from '../common/num.js';
 import { newPassword } from '../common/secrets.js';
@@ -140,10 +140,11 @@ export class OfficeController {
   }
 
   // ── Audit log, notifications ──
-  @Get('audit/logs') @Roles('ADMIN') @Feature('canViewAuditLogs')
+  @Get('audit/logs') @Roles('ADMIN', 'SUPERADMIN') @Feature('canViewAuditLogs')
   async audit(@MeParam() me: Me, @Query() q: Record<string, string>) {
+    if (me.user.saRole) throw new ForbiddenException('Aapke role me iski permission nahi hai');
     const limit = Math.min(Number(q.limit) || 50, 200), page = Math.max(Number(q.page) || 1, 1), from = q.fromDate, to = q.toDate;
-    const where = { adminId: me.shopId, ...(q.entity && { entity: { contains: q.entity, mode: 'insensitive' as const } }), ...(q.action && { action: { contains: q.action, mode: 'insensitive' as const } }), ...((from || to) && { createdAt: { ...(from && { gte: istStart(from) }), ...(to && { lt: istEnd(to) }) } }) };
+    const where = { ...(me.role === 'ADMIN' && { adminId: me.shopId }), ...(q.entity && { entity: { contains: q.entity, mode: 'insensitive' as const } }), ...(q.action && { action: { contains: q.action, mode: 'insensitive' as const } }), ...((from || to) && { createdAt: { ...(from && { gte: istStart(from) }), ...(to && { lt: istEnd(to) }) } }) };
     const [total, logs] = await Promise.all([this.db.auditLog.count({ where }), this.db.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, take: limit, skip: (page - 1) * limit })]);
     return { logs, total, pages: Math.max(1, Math.ceil(total / limit)) };
   }

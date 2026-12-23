@@ -28,7 +28,7 @@ export class JobsService {
     await new Promise<void>((ok, fail) => {
       const u = new URL(process.env.DATABASE_URL!);
       // The password goes through the environment, so it does not show in the process list
-      const p = spawn(process.env.PG_DUMP || 'pg_dump', ['-Fc', '-f', part, '-h', u.hostname, '-p', u.port || '5432', '-U', decodeURIComponent(u.username), u.pathname.slice(1)], { env: { ...process.env, PGPASSWORD: decodeURIComponent(u.password) } });
+      const p = spawn(process.env.PG_DUMP || 'pg_dump', ['-Fc', '-f', part, '-h', u.hostname, '-p', u.port || '5432', '-U', decodeURIComponent(u.username), u.pathname.slice(1)], { env: { ...process.env, PGPASSWORD: decodeURIComponent(u.password), ...(u.searchParams.get('sslmode') && { PGSSLMODE: u.searchParams.get('sslmode')! }) } });
       let err = ''; p.stderr.on('data', d => { err += d; }); p.on('error', fail); p.on('close', c => (c === 0 ? ok() : fail(new Error(err.slice(0, 500) || `pg_dump exit ${c}`))));
     });
     if ((await stat(part)).size === 0) throw new Error('empty dump');

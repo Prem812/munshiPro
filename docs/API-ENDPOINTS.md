@@ -1,354 +1,435 @@
-# API endpoints used by the frontend
+# API endpoints
 
-Collected from the code. The NestJS backend has to provide all of these. `:id` marks a value filled in at run time.
+Backend ke code se nikala gaya. "Kaun" me role ya employee ki permission hai; khaali = login zaroori ya controller ka apna rule.
 
-Socket.IO (server root): emits `joinDM`, `joinTicket`, `ticketMessage`, `ticketStatusChanged`, `sendDM`; listens to `newTicketMessage`, `newDM`, `ticketStatusChanged`.
+Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket`, `ticketMessage`, `ticketStatusChanged`, `sendDM`; wapas `newTicketMessage`, `newDM`, `ticketStatusChanged`.
 
 ## ai
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/ai/auto-marketing` | AIFeatures |
-| POST | `/ai/chat` | AIChatbot |
-| POST | `/ai/command` | AIFeatures |
-| POST | `/ai/confirm-price` | AIFeatures |
-| GET | `/ai/predictions` | AIFeatures |
+| GET | `/ai/auto-marketing` | ADMIN |
+| POST | `/ai/chat` | ADMIN |
+| POST | `/ai/command` | canManageInventory |
+| POST | `/ai/confirm-price` | canEditRate |
+| GET | `/ai/predictions` | ADMIN |
 
 ## audit
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/audit/logs` | AuditLogs |
+| GET | `/audit/logs` | ADMIN, SUPERADMIN |
 
 ## auth
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| POST | `/auth/login` | Login |
-| POST | `/auth/logout` | CustomerLayout, Sidebar, SuperAdminLayout |
-| POST | `/auth/pin/set` | PinLock, Settings |
-| POST | `/auth/pin/verify` | PinLock, Settings |
-| GET | `/auth/profile` | CustomerCart |
-| DELETE | `/auth/session/:id` | Settings |
-| GET | `/auth/session` | PinLock, Billing, Settings |
-| POST | `/auth/verify-otp` | Login |
+| POST | `/auth/login` | Public |
+| POST | `/auth/logout` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+| POST | `/auth/pin/set` | ADMIN |
+| POST | `/auth/pin/verify` | ADMIN |
+| GET | `/auth/profile` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+| GET | `/auth/session` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+| DELETE | `/auth/session/:id` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+| POST | `/auth/verify-otp` | Public |
+
+## backup
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/backup/export` | ADMIN |
 
 ## bill-themes
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| DELETE | `/bill-themes/:id` | SuperAdminBillThemes |
-| PUT | `/bill-themes/:id` | SuperAdminBillThemes |
-| GET | `/bill-themes/my-theme` | AdminBillThemeSelector |
-| GET | `/bill-themes/public` | AdminBillThemeSelector |
-| POST | `/bill-themes/seed` | SuperAdminBillThemes |
-| PUT | `/bill-themes/select` | AdminBillThemeSelector |
-| GET | `/bill-themes` | SuperAdminBillThemes |
-| POST | `/bill-themes` | SuperAdminBillThemes |
+| GET | `/bill-themes` | SUPERADMIN |
+| POST | `/bill-themes` | SUPERADMIN |
+| DELETE | `/bill-themes/:id` | SUPERADMIN |
+| PUT | `/bill-themes/:id` | SUPERADMIN |
+| GET | `/bill-themes/my-theme` | ADMIN, EMPLOYEE |
+| GET | `/bill-themes/public` | ADMIN |
+| POST | `/bill-themes/seed` | SUPERADMIN |
+| PUT | `/bill-themes/select` | ADMIN |
 
 ## bookings
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PATCH | `/bookings/:id/cancel` | CustomerBookings |
-| PATCH | `/bookings/:id/price` | AdminBookings |
-| GET | `/bookings/admin/stats` | AdminBookings |
-| GET | `/bookings/admin` | AdminBookings |
-| GET | `/bookings/my` | CustomerBookings |
-| POST | `/bookings` | CustomerBookings |
+| POST | `/bookings` | CUSTOMER |
+| PATCH | `/bookings/:id/cancel` | CUSTOMER, ADMIN |
+| PATCH | `/bookings/:id/price` | ADMIN |
+| GET | `/bookings/admin` | ADMIN |
+| GET | `/bookings/admin/stats` | ADMIN |
+| GET | `/bookings/my` | CUSTOMER |
+
+## challans
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/challans` | canBill |
+| POST | `/challans` | canBill |
+| POST | `/challans/:id/cancel` | canBill |
 
 ## coupons
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| DELETE | `/coupons/:id` | useApi, Coupons |
-| PATCH | `/coupons/:id` | Coupons |
-| GET | `/coupons/suggest` | Billing |
-| POST | `/coupons/validate-subscription` | Subscription |
-| POST | `/coupons/validate` | Billing, CustomerCart |
-| GET | `/coupons` | useApi, Coupons |
-| POST | `/coupons` | useApi, Coupons |
+| GET | `/coupons` | canManageCoupons, canBill |
+| POST | `/coupons` | canManageCoupons |
+| DELETE | `/coupons/:id` | canManageCoupons |
+| PATCH | `/coupons/:id` | canManageCoupons |
+| GET | `/coupons/suggest` | canBill |
+| POST | `/coupons/validate` | ADMIN, EMPLOYEE, CUSTOMER, canBill |
+| POST | `/coupons/validate-subscription` | ADMIN |
+
+## credit-notes
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/credit-notes` | canBill, canViewReports |
 
 ## crm
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/crm/dashboard` | CRM |
-| POST | `/crm/leads/:id/calls` | CRM |
-| POST | `/crm/leads/:id/convert` | CRM |
-| POST | `/crm/leads/:id/meetings` | CRM |
-| PUT | `/crm/leads/:id` | CRM |
-| GET | `/crm/leads` | CRM |
-| POST | `/crm/leads` | CRM |
+| GET | `/crm/dashboard` | SUPERADMIN |
+| GET | `/crm/leads` | SUPERADMIN |
+| POST | `/crm/leads` | SUPERADMIN |
+| PUT | `/crm/leads/:id` | SUPERADMIN |
+| POST | `/crm/leads/:id/calls` | SUPERADMIN |
+| POST | `/crm/leads/:id/convert` | SUPERADMIN |
+| POST | `/crm/leads/:id/meetings` | SUPERADMIN |
 
 ## customer-orders
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PATCH | `/customer-orders/:id/approve` | Orders |
-| PATCH | `/customer-orders/:id/cancel` | Orders |
-| GET | `/customer-orders/admin-incoming` | Orders |
-| GET | `/customer-orders/my-orders` | CustomerOrders |
-| POST | `/customer-orders` | syncService, CustomerBills, CustomerCart |
+| POST | `/customer-orders` | CUSTOMER |
+| PATCH | `/customer-orders/:id/approve` | canViewOrders |
+| PATCH | `/customer-orders/:id/cancel` | canViewOrders |
+| GET | `/customer-orders/admin-incoming` | canViewOrders |
+| GET | `/customer-orders/my-orders` | CUSTOMER |
 
 ## customers
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/customers/:id/invoices` | usePageData, Customers |
-| POST | `/customers/admin/add` | useApi, Customers |
-| GET | `/customers/admin/all` | useApi, Customers |
-| GET | `/customers/admin/ledger/:id` | useApi, usePageData |
-| PUT | `/customers/admin/orders/:id/approve` | useApi |
-| GET | `/customers/admin/pending-orders` | useApi |
-| GET | `/customers/my-stores` | CustomerBookings, CustomerCart |
-| GET | `/customers/search` | Billing |
+| GET | `/customers/:id/invoices` | canViewCustomers, canBill |
+| PUT | `/customers/admin/:id` | canViewCustomers |
+| POST | `/customers/admin/:id/login` | ADMIN |
+| POST | `/customers/admin/add` | canViewCustomers |
+| GET | `/customers/admin/all` | canViewCustomers |
+| GET | `/customers/admin/ledger/:id` | canViewCustomers |
+| PUT | `/customers/admin/orders/:id/approve` | canViewOrders |
+| GET | `/customers/admin/pending-orders` | canViewOrders |
+| GET | `/customers/my-stores` | CUSTOMER |
+| GET | `/customers/search` | canBill, canViewCustomers |
+
+## dashboard
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/dashboard/summary` | canViewDashboard |
+
+## daybook
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/daybook` | canBill |
+
+## debit-notes
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/debit-notes` | canManagePurchases |
+
+## dues
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/dues` | canBill, canViewCustomers |
+| POST | `/dues/:customerId/pay` | canBill |
+| POST | `/dues/:customerId/remind` | canBill, canViewCustomers |
 
 ## employees
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| DELETE | `/employees/:id` | Employees |
-| PUT | `/employees/:id` | Employees |
-| POST | `/employees/attendance/bulk` | Employees |
-| GET | `/employees/attendance/daily` | useApi, Employees |
-| GET | `/employees/my-permissions` | Sidebar |
-| PUT | `/employees/salary/:id/pay` | Employees |
-| POST | `/employees/salary/generate` | Employees |
-| GET | `/employees/salary/monthly` | useApi, Employees |
-| GET | `/employees` | useApi, Employees |
-| POST | `/employees` | Employees |
+| GET | `/employees` | ADMIN |
+| POST | `/employees` | ADMIN |
+| DELETE | `/employees/:id` | ADMIN |
+| PUT | `/employees/:id` | ADMIN |
+| POST | `/employees/attendance/bulk` | ADMIN |
+| GET | `/employees/attendance/daily` | ADMIN |
+| GET | `/employees/my-permissions` | ADMIN, EMPLOYEE |
+| GET | `/employees/permission-list` | ADMIN |
+| PUT | `/employees/salary/:id/pay` | ADMIN |
+| POST | `/employees/salary/generate` | ADMIN |
+| GET | `/employees/salary/monthly` | ADMIN |
 
 ## expenses
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| DELETE | `/expenses/:id` | useApi, Expenses |
-| GET | `/expenses` | useApi, Expenses |
-| POST | `/expenses` | useApi, Expenses |
+| GET | `/expenses` | canManageExpenses |
+| POST | `/expenses` | canManageExpenses |
+| DELETE | `/expenses/:id` | canManageExpenses |
 
 ## gst-return
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/gst-return/:id` | usePageData |
-| GET | `/gst-return/download-csv` | GstReturn |
-| POST | `/gst-return/e-invoice/:id` | EInvoice |
-| POST | `/gst-return/e-way-bill/:id` | EInvoice |
-| POST | `/gst-return/file-gstr1` | GstReturn |
-| GET | `/gst-return/filing-config` | GstReturn |
-| GET | `/gst-return/gstr1` | GstReturn |
-| GET | `/gst-return/gstr3b` | GstReturn |
-| GET | `/gst-return/invoice-status/:id` | EInvoice |
-| GET | `/gst-return/quarterly` | GstReturn |
-| GET | `/gst-return/superadmin/all` | GstReturn, SuperAdminDashboard |
+| GET | `/gst-return/download-csv` | ADMIN |
+| POST | `/gst-return/e-invoice/:id` | ADMIN |
+| PUT | `/gst-return/e-invoice/:id` | ADMIN |
+| POST | `/gst-return/e-way-bill/:id` | ADMIN |
+| PUT | `/gst-return/e-way-bill/:id` | ADMIN |
+| POST | `/gst-return/file-gstr1` | ADMIN |
+| GET | `/gst-return/filing-config` | ADMIN |
+| GET | `/gst-return/gstr1` | ADMIN |
+| GET | `/gst-return/gstr1-json` | ADMIN |
+| GET | `/gst-return/gstr3b` | ADMIN |
+| GET | `/gst-return/invoice-status/:id` | ADMIN |
+| GET | `/gst-return/quarterly` | ADMIN |
+| GET | `/gst-return/superadmin/all` | SUPERADMIN |
+
+## health
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/health` | Public |
 
 ## invoices
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| POST | `/invoices/:id/notify-due` | Billing |
-| POST | `/invoices/:id/pay` | Billing |
-| POST | `/invoices/:id/return` | Billing |
-| GET | `/invoices/:id` | Billing |
-| GET | `/invoices/my-bills` | CustomerBills |
-| GET | `/invoices/search/:id` | Billing |
-| GET | `/invoices` | useApi, usePageData, Billing, Dashboard, EInvoice, Reports |
-| POST | `/invoices` | useApi, Billing |
+| GET | `/invoices` | canBill, canViewReports |
+| POST | `/invoices` | canBill |
+| GET | `/invoices/:id` | canBill, canViewReports |
+| POST | `/invoices/:id/notify-due` | canBill |
+| POST | `/invoices/:id/pay` | canBill |
+| POST | `/invoices/:id/return` | canBill |
+| GET | `/invoices/my-bills` | CUSTOMER |
+| GET | `/invoices/sales-history` | ADMIN |
+| GET | `/invoices/search/:no` | canBill |
 
 ## locations
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/locations/products` | Billing |
-| GET | `/locations` | StockMovements |
+| GET | `/locations` | canViewInventory, canBill, canManagePurchases |
+| POST | `/locations` | canManageInventory |
+| GET | `/locations/products` | canViewInventory, canBill |
 
 ## loyalty
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| POST | `/loyalty/bonus/:id` | LoyaltySummary |
-| GET | `/loyalty/my` | CustomerLoyalty |
-| POST | `/loyalty/redeem-cashback` | CustomerLoyalty |
-| POST | `/loyalty/redeem-points` | CustomerLoyalty |
-| GET | `/loyalty/summary` | LoyaltySummary |
+| POST | `/loyalty/bonus/:id` | ADMIN |
+| GET | `/loyalty/my` | CUSTOMER |
+| POST | `/loyalty/redeem-cashback` | CUSTOMER |
+| POST | `/loyalty/redeem-points` | CUSTOMER |
+| GET | `/loyalty/summary` | ADMIN |
 
 ## multistore
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/multistore/inventory-summary` | MultiStore |
-| GET | `/multistore/stores` | MultiStore |
-| POST | `/multistore/stores` | MultiStore |
-| PATCH | `/multistore/transfers/:id/cancel` | MultiStore |
-| PATCH | `/multistore/transfers/:id/complete` | MultiStore |
-| GET | `/multistore/transfers` | MultiStore |
-| POST | `/multistore/transfers` | MultiStore |
+| GET | `/multistore/inventory-summary` | ADMIN |
+| GET | `/multistore/stores` | canBill, canViewInventory |
+| POST | `/multistore/stores` | ADMIN |
+| PUT | `/multistore/stores/:id` | ADMIN |
+| GET | `/multistore/transfers` | ADMIN |
+| POST | `/multistore/transfers` | ADMIN |
+| PATCH | `/multistore/transfers/:id/cancel` | ADMIN |
+| PATCH | `/multistore/transfers/:id/complete` | ADMIN |
 
 ## notifications
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PUT | `/notifications/:id/read` | Sidebar |
-| PUT | `/notifications/read-all` | Sidebar |
-| GET | `/notifications/unread` | Sidebar, useApi |
+| PUT | `/notifications/:id/read` | ADMIN |
+| PUT | `/notifications/read-all` | ADMIN |
+| GET | `/notifications/unread` | ADMIN, EMPLOYEE |
 
 ## order-list
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PUT | `/order-list/:id/status` | OrderList, StockMovements |
-| DELETE | `/order-list/:id` | OrderList, StockMovements |
-| PUT | `/order-list/:id` | OrderList, StockMovements |
-| GET | `/order-list/history` | OrderList, StockMovements |
-| GET | `/order-list/pending-inwards` | Purchases, StockMovements |
-| POST | `/order-list/send` | OrderList, StockMovements |
-| GET | `/order-list` | OrderList, StockMovements |
-| POST | `/order-list` | OrderList, StockMovements |
+| GET | `/order-list` | canManagePurchases |
+| POST | `/order-list` | canManagePurchases |
+| DELETE | `/order-list/:id` | canManagePurchases |
+| PUT | `/order-list/:id` | canManagePurchases |
+| PUT | `/order-list/:id/status` | canManagePurchases |
+| GET | `/order-list/history` | canManagePurchases |
+| GET | `/order-list/pending-inwards` | canManagePurchases |
+| POST | `/order-list/send` | canManagePurchases |
 
 ## payments
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| POST | `/payments/create-temp-order` | Billing |
-| POST | `/payments/invoice/:id/create-order` | Billing, PaymentQR |
-| GET | `/payments/invoice/:id/status` | PaymentQR |
-| POST | `/payments/invoice/:id/upi-qr` | Billing, PaymentQR |
-| POST | `/payments/invoice/verify` | Billing, PaymentQR |
-| POST | `/payments/order/:id/create-order` | PaymentQR |
-| POST | `/payments/order/:id/upi-qr` | PaymentQR |
-| POST | `/payments/order/verify` | PaymentQR |
-| GET | `/payments/razorpay-key` | Billing, PaymentQR |
-| POST | `/payments/razorpay/order` | Subscription |
-| POST | `/payments/razorpay/verify` | Subscription |
-| GET | `/payments/upi-qr` | Billing, PaymentQR |
+| POST | `/payments/create-temp-order` | canBill |
+| POST | `/payments/invoice/:id/create-order` | ...everyone, canBill |
+| GET | `/payments/invoice/:id/status` | ...everyone, canBill |
+| POST | `/payments/invoice/:id/upi-qr` | ...everyone, canBill |
+| POST | `/payments/invoice/verify` | ...everyone, canBill |
+| POST | `/payments/order/:id/create-order` | CUSTOMER |
+| POST | `/payments/order/:id/upi-qr` | CUSTOMER |
+| POST | `/payments/order/verify` | CUSTOMER |
+| GET | `/payments/razorpay-key` | ...everyone, canBill |
+| POST | `/payments/razorpay/order` | ADMIN |
+| POST | `/payments/razorpay/verify` | ADMIN |
+| GET | `/payments/upi-qr` | ...everyone, canBill |
 
 ## plans
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PUT | `/plans/:id` | SuperAdminPlans |
-| GET | `/plans/churn` | SuperAdminChurn |
-| GET | `/plans/coupon-analytics` | SuperAdminRevenue |
-| GET | `/plans/public` | Subscription |
-| GET | `/plans/revenue-stats` | SuperAdminRevenue |
-| POST | `/plans/seed` | SuperAdminPlans |
-| GET | `/plans` | SuperAdminPlans |
-| POST | `/plans` | SuperAdminPlans |
+| GET | `/plans` | SUPERADMIN |
+| POST | `/plans` | SUPERADMIN |
+| PUT | `/plans/:id` | SUPERADMIN |
+| GET | `/plans/churn` | SUPERADMIN |
+| GET | `/plans/coupon-analytics` | SUPERADMIN |
+| GET | `/plans/public` | Public |
+| GET | `/plans/revenue-stats` | SUPERADMIN |
+| POST | `/plans/seed` | SUPERADMIN |
 
 ## products
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/products/:id/ledger` | Inventory |
-| POST | `/products/:id/regenerate-barcode` | BarcodeManager |
-| POST | `/products/:id/stock-in` | StockMovements |
-| POST | `/products/:id/stock-out` | StockMovements |
-| POST | `/products/:id/transfer` | StockMovements |
-| DELETE | `/products/:id` | useApi, Inventory |
-| PUT | `/products/:id` | useApi, Inventory |
-| GET | `/products/barcode/:id` | BarcodeManager, Billing |
-| POST | `/products/bulk` | Inventory |
-| GET | `/products/low-stock` | useApi, StockMovements |
-| GET | `/products/movement-summary` | StockMovements |
-| GET | `/products/movements` | useApi, StockMovements |
-| GET | `/products/public` | CustomerCart |
-| GET | `/products/sku/:id` | BarcodeManager, Billing |
-| GET | `/products/valuation` | StockMovements |
-| GET | `/products` | SyncManager, useApi, usePageData, BarcodeManager, Billing, CustomerBookings, Dashboard, Inventory, MultiStore, OrderList, Purchases, Reports, StockMovements |
-| POST | `/products` | useApi, Inventory, OrderList, StockMovements |
+| GET | `/products` | ADMIN, EMPLOYEE, CUSTOMER, canViewInventory, canBill, canManagePurchases |
+| POST | `/products` | canManageInventory |
+| DELETE | `/products/:id` | canManageInventory |
+| PUT | `/products/:id` | canManageInventory |
+| PUT | `/products/:id/batches/:batchId` | canManageInventory |
+| GET | `/products/:id/ledger` | canViewInventory |
+| POST | `/products/:id/regenerate-barcode` | canManageInventory |
+| GET | `/products/:id/serials` | canViewInventory, canBill |
+| POST | `/products/:id/stock-in` | canManageInventory |
+| POST | `/products/:id/stock-out` | canManageInventory |
+| POST | `/products/:id/transfer` | canManageInventory |
+| GET | `/products/barcode/:code` | canViewInventory, canBill |
+| POST | `/products/bulk` | canManageInventory |
+| GET | `/products/low-stock` | canViewInventory |
+| GET | `/products/movement-summary` | canViewInventory |
+| GET | `/products/movements` | canViewInventory |
+| GET | `/products/public` | CUSTOMER |
+| GET | `/products/sku/:sku` | canViewInventory, canBill |
+| GET | `/products/valuation` | ADMIN |
+| POST | `/products/variants` | canManageInventory |
 
 ## purchases
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| DELETE | `/purchases/:id` | Purchases, StockMovements |
-| PUT | `/purchases/:id` | Purchases, StockMovements |
-| GET | `/purchases/suppliers/:id/ledger` | Purchases, StockMovements |
-| POST | `/purchases/suppliers/:id/payment` | Purchases, StockMovements |
-| PUT | `/purchases/suppliers/:id` | Purchases, StockMovements |
-| GET | `/purchases/suppliers` | useApi, OrderList, Purchases, StockMovements |
-| POST | `/purchases/suppliers` | Purchases, StockMovements |
-| GET | `/purchases` | useApi, Purchases, StockMovements |
-| POST | `/purchases` | useApi, Purchases, StockMovements |
+| GET | `/purchases` | canManagePurchases |
+| POST | `/purchases` | canManagePurchases |
+| DELETE | `/purchases/:id` | canManagePurchases |
+| PUT | `/purchases/:id` | canManagePurchases |
+| POST | `/purchases/:id/return` | canManagePurchases |
+| GET | `/purchases/suppliers` | canManagePurchases |
+| POST | `/purchases/suppliers` | canManagePurchases |
+| PUT | `/purchases/suppliers/:id` | canManagePurchases |
+| GET | `/purchases/suppliers/:id/ledger` | canManagePurchases |
+| POST | `/purchases/suppliers/:id/payment` | canManagePurchases |
 
 ## push
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| POST | `/push/subscribe` | usePushNotifications |
-| POST | `/push/test` | usePushNotifications |
-| GET | `/push/vapid-key` | usePushNotifications |
+| POST | `/push/subscribe` | ADMIN, EMPLOYEE, CUSTOMER |
+| POST | `/push/test` | ADMIN, EMPLOYEE, CUSTOMER |
+| GET | `/push/vapid-key` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+
+## quotations
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/quotations` | canBill |
+| POST | `/quotations` | canBill |
+| POST | `/quotations/:id/cancel` | canBill |
+
+## rates
+
+| Method | Path | Kaun |
+|---|---|---|
+| GET | `/rates/:partyId` | canViewCustomers, canBill |
+| PUT | `/rates/:partyId` | ADMIN |
+| DELETE | `/rates/:partyId/:productId` | ADMIN |
 
 ## sa-config
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/sa-config` | SuperAdminAiControl |
-| PUT | `/sa-config` | SuperAdminAiControl |
+| GET | `/sa-config` | SUPERADMIN |
+| PUT | `/sa-config` | SUPERADMIN |
 
 ## sa-employees
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| DELETE | `/sa-employees/:id` | SuperAdminEmployees |
-| PUT | `/sa-employees/:id` | SuperAdminEmployees |
-| GET | `/sa-employees/roles` | SuperAdminEmployees |
-| GET | `/sa-employees` | SuperAdminEmployees |
-| POST | `/sa-employees` | SuperAdminEmployees |
+| GET | `/sa-employees` | SUPERADMIN |
+| POST | `/sa-employees` | SUPERADMIN |
+| DELETE | `/sa-employees/:id` | SUPERADMIN |
+| PUT | `/sa-employees/:id` | SUPERADMIN |
+| GET | `/sa-employees/roles` | SUPERADMIN |
 
 ## settings
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/settings/allowed-ips` | Settings |
-| PUT | `/settings/allowed-ips` | Settings |
-| GET | `/settings/check-ip` | App |
-| PUT | `/settings/config` | useApi, Settings |
-| PUT | `/settings/password` | CustomerSettings, Settings |
-| PUT | `/settings/profile` | Settings |
-| GET | `/settings` | useApi, Settings, Billing |
+| GET | `/settings` | ADMIN |
+| GET | `/settings/allowed-ips` | ADMIN |
+| PUT | `/settings/allowed-ips` | ADMIN |
+| GET | `/settings/bill` | ADMIN, EMPLOYEE |
+| GET | `/settings/check-ip` | ADMIN, EMPLOYEE |
+| PUT | `/settings/config` | ADMIN |
+| PUT | `/settings/password` | SUPERADMIN, ADMIN, EMPLOYEE, CUSTOMER |
+| PUT | `/settings/profile` | ADMIN |
 
 ## tally
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| GET | `/tally/:id` | TallyExport |
+| GET | `/tally/:type` | ADMIN |
 
 ## tickets
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PUT | `/tickets/:id/forward` | Support |
-| GET | `/tickets/:id/messages` | SuperAdminTickets, Support |
-| PUT | `/tickets/:id/status` | SuperAdminTickets, Support |
-| GET | `/tickets/all` | SuperAdminTickets |
-| GET | `/tickets/dm/:id` | Support |
-| GET | `/tickets/dm/my-admin/id` | Support |
-| GET | `/tickets/dm/my-employees/list` | Support |
-| GET | `/tickets/dm/unread/count` | Support |
-| GET | `/tickets/my` | Support |
-| GET | `/tickets` | Support |
-| POST | `/tickets` | Support |
+| GET | `/tickets` | ...people |
+| POST | `/tickets` | ADMIN, EMPLOYEE |
+| PUT | `/tickets/:id/forward` | ADMIN |
+| GET | `/tickets/:id/messages` | ...people |
+| PUT | `/tickets/:id/status` | ...people |
+| GET | `/tickets/all` | SUPERADMIN |
+| GET | `/tickets/dm/:id` | ADMIN, EMPLOYEE |
+| GET | `/tickets/dm/my-admin/id` | EMPLOYEE |
+| GET | `/tickets/dm/my-employees/list` | ADMIN |
+| GET | `/tickets/dm/unread/count` | ...people |
+| GET | `/tickets/my` | ...people |
 
 ## users
 
-| Method | Path | Used in |
+| Method | Path | Kaun |
 |---|---|---|
-| PATCH | `/users/admin/:id/status` | ManageShops |
-| PUT | `/users/admin/:id/subscription` | ManageShops |
-| PUT | `/users/admin/onboarding` | Onboarding |
-| POST | `/users/admin/toggle-status` | SuperAdminDashboard |
-| POST | `/users/admin/update-subscription` | SuperAdminDashboard |
-| GET | `/users/admins` | ManageShops, SuperAdminDashboard |
-| POST | `/users/admin` | ManageShops |
-| PUT | `/users/customer/onboarding` | CustomerOnboarding |
-| GET | `/users/customer/stats` | CustomerDashboard |
-| GET | `/users/demo-accounts` | DemoAccounts |
-| DELETE | `/users/demo/:id` | DemoAccounts |
-| POST | `/users/demo` | DemoAccounts |
-| GET | `/users/maintenance` | App, ManageShops |
-| PATCH | `/users/profile/update` | CustomerSettings, SuperAdminSettings |
-| GET | `/users/stats` | SuperAdminDashboard |
-| PATCH | `/users/superadmin/maintenance` | ManageShops |
-| POST | `/users/superadmin/send-otp` | ManageShops |
+| POST | `/users/admin` | SUPERADMIN |
+| PATCH | `/users/admin/:id/status` | SUPERADMIN |
+| PUT | `/users/admin/:id/subscription` | SUPERADMIN |
+| PUT | `/users/admin/onboarding` | ADMIN |
+| POST | `/users/admin/toggle-status` | SUPERADMIN |
+| POST | `/users/admin/update-subscription` | SUPERADMIN |
+| GET | `/users/admins` | SUPERADMIN |
+| PUT | `/users/customer/onboarding` | CUSTOMER |
+| GET | `/users/customer/stats` | CUSTOMER |
+| POST | `/users/demo` | SUPERADMIN |
+| GET | `/users/demo-accounts` | SUPERADMIN |
+| DELETE | `/users/demo/:id` | SUPERADMIN |
+| GET | `/users/maintenance` | Public |
+| PATCH | `/users/profile/update` | SUPERADMIN, CUSTOMER |
+| GET | `/users/stats` | SUPERADMIN |
+| PATCH | `/users/superadmin/maintenance` | SUPERADMIN |
+| POST | `/users/superadmin/send-otp` | SUPERADMIN |

@@ -14,6 +14,7 @@ import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { localDate } from '../utils/date';
 import { toList } from '../utils/list';
+import CustomerTools from '../components/CustomerTools';
 import { useDataEvent, EVENTS } from '../api/dataEvents';
 import * as XLSX from 'xlsx';
 
@@ -320,7 +321,7 @@ const Customers = () => {
                       <span className="font-bold text-slate-600 dark:text-slate-400">{c.totalOrders || 0}</span>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      <button onClick={() => openPreview(c)}
+                      <button onClick={() => openPreview(c)} aria-label="Customer dekhein" title="Khata aur bill dekhein"
                         className="p-2 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors">
                         <Eye size={15}/>
                       </button>
@@ -389,6 +390,8 @@ const Customers = () => {
                   <p className="text-[10px] text-slate-400">Due</p>
                 </div>
               </div>
+
+              <CustomerTools customer={preview} onChanged={() => { fetchCustomers(true); setPreview(null); }}/>
 
               {/* Contact info */}
               <div className="bg-slate-50 dark:bg-slate-800 rounded-xl p-4 space-y-2">

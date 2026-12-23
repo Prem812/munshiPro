@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import api from '../api/axiosConfig';
 import { SOCKET_URL } from '../config';
+import { getToken } from '../utils/session';
 import { toList } from '../utils/list';
 import { io } from 'socket.io-client';
 import toast from 'react-hot-toast';
@@ -97,7 +98,7 @@ const Support = () => {
 
   // ─── Init socket ──────────────────────────────────────────────────────────
   useEffect(() => {
-    const socket = io(SOCKET_URL, { query: { userId: myId }, transports: ['websocket'] });
+    const socket = io(SOCKET_URL, { auth: { token: getToken() }, transports: ['websocket'] });
     socketRef.current = socket;
 
     // Join personal DM room

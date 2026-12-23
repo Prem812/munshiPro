@@ -78,7 +78,7 @@ export class PurchasesController {
   @Get('purchases') @Perm('canManagePurchases')
   async list(@MeParam() me: Me, @Query('limit') limit?: string) {
     const rows = await this.db.purchase.findMany({ where: { adminId: me.shopId }, include: { supplier: true, items: { include: { product: { select: { id: true, name: true, unit: true, trackSerial: true } } } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: Math.min(Number(limit) || 1000, 1000) });
-    return rows.map(p => ({ ...p, dueAmount: r2(n(p.totalAmount) - n(p.paidAmount)) }));
+    return rows.map(p => ({ ...p, dueAmount: r2(n(p.totalAmount) - n(p.paidAmount)), items: p.items.map(i => ({ ...i, total: r2(n(i.rate) * n(i.quantity) * (1 + n(i.gstRate) / 100)) })) }));
   }
 
   /** Goods in: stock, batch, cost, tax paid and what is owed to the supplier, all from one bill */

@@ -8,7 +8,7 @@ import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
 import { localDate } from '../utils/date';
 import { isOldGstRate } from '../utils/gst';
-import { analyseStock, DEFAULTS } from '../utils/stockInsights';
+import { analyseStock, DEFAULTS, expiringBatches } from '../utils/stockInsights';
 
 const rupee = (n) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
 const qty   = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-IN');
@@ -53,7 +53,10 @@ export default function SmartInventory() {
   const [busy, setBusy]         = useState(false);
 
   const products = useQuery({ queryKey: ['si-products'], queryFn: () => get('/products', 'products'), staleTime: 0 });
-  const invoices = useQuery({ queryKey: ['si-invoices'], queryFn: () => get('/invoices', 'invoices'), staleTime: 0 });
+  const invoices = useQuery({ queryKey: ['si-invoices'], queryFn: () => api.get('/invoices/sales-history', { params: { days: DEFAULTS.windowDays } }).then(({ data }) => [
+    ...(data.firstBill ? [{ date: data.firstBill, items: [] }] : []),
+    ...data.rows.map(r => ({ date: `${r.day}T12:00:00`, items: [{ productId: r.productId, quantity: r.qty, rate: r.qty > 0 ? r.amount / r.qty : 0, cost: r.cost }] })),
+  ]), staleTime: 0 });
   const pending  = useQuery({ queryKey: ['si-pending'],  queryFn: () => get('/order-list', 'orders'), staleTime: 0 });
   const inward   = useQuery({ queryKey: ['si-inward'],   queryFn: () => get('/order-list/pending-inwards', 'items'), staleTime: 0 });
   const queries  = [products, invoices, pending, inward];
@@ -80,7 +83,7 @@ export default function SmartInventory() {
   const match    = (r) => !search || `${r.product.name} ${r.product.sku || ''} ${r.product.brand || ''}`.toLowerCase().includes(search.toLowerCase());
   const reorder  = rows.filter(r => r.orderQty > 0).sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999) || a.abc.localeCompare(b.abc));
   const slow     = rows.filter(r => r.dead || r.overstock).sort((a, b) => b.value - a.value);
-  const expiring = rows.filter(r => r.stock > 0 && r.expiresIn !== null && r.expiresIn <= DEFAULTS.expiryDays).sort((a, b) => a.expiresIn - b.expiresIn);
+  const expiring = expiringBatches(rows);
   const gstBad   = rows.map(r => ({ ...r, problems: [
     isOldGstRate(r.product.gstRate) && `${r.product.gstRate}% purana slab hai`,
     !String(r.product.hsnCode || '').trim() ? 'HSN code nahi hai' : !/^(\d{4}|\d{6}|\d{8})$/.test(String(r.product.hsnCode).trim()) && 'HSN 4, 6 ya 8 digit ka hona chahiye',
@@ -144,7 +147,7 @@ export default function SmartInventory() {
     const ws = XLSX.utils.json_to_sheet(list.map(r => ({
       Product: r.product.name, SKU: r.product.sku || '', Stock: r.stock, Unit: r.product.unit, 'Bikri/din': Number(r.perDay.toFixed(2)),
       'Kitne din chalega': r.daysLeft === null ? '' : Math.floor(r.daysLeft), 'Order qty': tab === 'reorder' ? Number(orderQty(r)) : r.orderQty, 'Pehle se order': r.ordered,
-      ABC: r.abc, Status: STATUS[r.status][0], 'Stock value': Math.round(r.value), 'Expiry': r.meta.expiry, 'GST %': r.product.gstRate, HSN: r.product.hsnCode || '', ...(r.problems ? { Problem: r.problems.join(', ') } : {}),
+      ABC: r.abc, Status: STATUS[r.status][0], 'Stock value': Math.round(r.value), 'Batch': r.batch?.batchNo ?? r.meta.batch, 'Expiry': r.batch?.expiryDate ?? r.meta.expiry, 'GST %': r.product.gstRate, HSN: r.product.hsnCode || '', ...(r.problems ? { Problem: r.problems.join(', ') } : {}),
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Stock');
@@ -163,7 +166,7 @@ export default function SmartInventory() {
     ['Stock ki value', rupee(rows.reduce((s, r) => s + r.value, 0)), 'kharid daam par'],
     ['Mangana hai', reorder.length, `lagbhag ${rupee(reorder.reduce((s, r) => s + r.orderQty * (Number(r.product.purchasePrice) || 0), 0))}`],
     ['Fansa paisa', rupee(slow.reduce((s, r) => s + r.value, 0)), `${slow.length} item`],
-    ['Expiry ka khatra', rupee(expiring.reduce((s, r) => s + r.expiryLoss * (Number(r.product.purchasePrice) || 0), 0)), `${expiring.length} item, ${DEFAULTS.expiryDays} din me`],
+    ['Expiry ka khatra', rupee(expiring.reduce((s, r) => s + r.loss, 0)), `${expiring.length} batch, ${DEFAULTS.expiryDays} din me`],
   ];
 
   if (loading) return <div className="p-10 text-center font-bold text-slate-500 dark:text-slate-400">Stock ka hisaab lag raha hai…</div>;
@@ -232,10 +235,10 @@ export default function SmartInventory() {
         { h: 'Kya karein', r: r => r.dead ? 'Offer ya combo me nikalein, ya supplier ko lautayein' : `${Math.floor(r.daysLeft)} din ka stock hai, abhi na mangayein` },
       ]}/>}
 
-      {tab === 'expiry' && <Table rowKey={key} rows={expiring} empty="Agle 60 din me koi expiry nahi. Expiry date Inventory me product edit karke daalein." cols={[
-        ...base, { h: 'Batch', r: r => r.meta.batch || '-' }, { h: 'Expiry', r: r => new Date(`${r.meta.expiry}T00:00`).toLocaleDateString('en-IN') },
+      {tab === 'expiry' && <Table rowKey={r => r.key} rows={expiring} empty="Agle 60 din me koi expiry nahi. Expiry date purchase bill ya Stock In me daalein." cols={[
+        ...base, { h: 'Batch', r: r => r.batch.batchNo || '-' }, { h: 'Jagah', r: r => r.batch.locationName }, { h: 'Expiry', r: r => new Date(`${r.batch.expiryDate}T00:00`).toLocaleDateString('en-IN') },
         { h: 'Bache din', num: true, r: r => <b className={r.expiresIn < 0 ? 'text-red-600 dark:text-red-400' : r.expiresIn <= 15 ? 'text-amber-600 dark:text-amber-400' : ''}>{r.expiresIn < 0 ? 'Expire ho gaya' : r.expiresIn === 0 ? 'Aaj aakhri din' : `${r.expiresIn} din`}</b> },
-        stockCol, { h: 'Shayad bachega', num: true, r: r => qty(Math.ceil(r.expiryLoss)) }, { h: 'Nuksan', num: true, r: r => rupee(r.expiryLoss * (Number(r.product.purchasePrice) || 0)) },
+        { h: 'Is batch me', num: true, r: r => `${qty(r.qty)} ${r.product.unit}` }, { h: 'Shayad bachega', num: true, r: r => qty(Math.ceil(r.left)) }, { h: 'Nuksan', num: true, r: r => rupee(r.loss) },
       ]}/>}
 
       {tab === 'gst' && <>
@@ -264,10 +267,10 @@ export default function SmartInventory() {
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Product dhoondhein" className={`${input} w-64 max-w-full`}/>
         <Table rowKey={key} rows={all.filter(match)} empty="Koi product nahi mila." cols={[
           ...base, { h: 'Status', r: r => <Pill status={r.status}/> }, stockCol, { h: `Bika (${DEFAULTS.windowDays} din)`, num: true, r: r => qty(r.soldQty) },
-          { h: 'Bikri', num: true, r: r => rupee(r.revenue) }, { h: 'Munafa (lagbhag)', num: true, r: r => <span className={r.profit < 0 ? 'text-red-600 dark:text-red-400 font-bold' : ''}>{rupee(r.profit)}</span> },
+          { h: 'Bikri', num: true, r: r => rupee(r.revenue) }, { h: 'Munafa', num: true, r: r => <span className={r.profit < 0 ? 'text-red-600 dark:text-red-400 font-bold' : ''}>{rupee(r.profit)}</span> },
           { h: 'Aakhri bikri', r: lastSale }, { h: 'Reorder level', num: true, r: r => qty(r.reorderAt) },
         ]}/>
-        <p className="text-xs text-slate-500 dark:text-slate-400">Munafa aaj ke kharid daam se nikala hai aur bill discount isme nahi ghata, isliye andaza hai. A = bikri ka pehla 80%, B = agla 15%, C = baaki.</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Munafa asli kharid daam aur discount ghata kar nikala hai (GST alag). A = bikri ka pehla 80%, B = agla 15%, C = baaki.</p>
       </>}
     </div>
   );

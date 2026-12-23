@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
-import { clearSession, getShopAddress, setShopAddress } from '../utils/session';
+import { clearSession, takeOldShopAddress } from '../utils/session';
+import { localDate } from '../utils/date';
 import { checkGstin } from '../utils/gst';
 
 const INDIA_STATES = [
@@ -259,7 +260,7 @@ const Settings = () => {
   const fetchSettings = async () => {
     try {
       const res = await api.get('/settings');
-      if (res.data.profile) setProfile(res.data.profile);
+      if (res.data.profile) setProfile({ ...res.data.profile, address: res.data.profile.address || takeOldShopAddress() });
       if (res.data.config)  setConfig(prev => ({ ...prev, ...res.data.config }));
     } catch { toast.error('Failed to load settings'); }
     finally { setIsLoading(false); }
@@ -278,7 +279,7 @@ const Settings = () => {
     try {
       await api.put('/settings/profile', profile);
       toast.success('Business Profile Updated!');
-    } catch { toast.error('Failed to update profile'); }
+    } catch (e) { toast.error(e.response?.data?.message || 'Failed to update profile'); }
     finally { setIsSaving(false); }
   };
 
@@ -287,8 +288,21 @@ const Settings = () => {
     try {
       await api.put('/settings/config', config);
       toast.success('Settings Updated!');
-    } catch { toast.error('Failed to update config'); }
+    } catch (e) { toast.error(e.response?.data?.message || 'Failed to update config'); }
     finally { setIsSaving(false); }
+  };
+
+  /** Everything the shop has entered, as one file to keep */
+  const downloadBackup = async () => {
+    const wait = toast.loading('Backup ban raha hai…');
+    try {
+      const { data } = await api.get('/backup/export', { responseType: 'blob' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(data); a.download = `munshipro-backup-${localDate()}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      toast.success('Backup download ho gaya. Pendrive ya Drive me rakh lein.');
+    } catch { toast.error('Backup nahi ban paya'); }
+    finally { toast.dismiss(wait); }
   };
 
   const handleSavePassword = async () => {
@@ -424,10 +438,13 @@ const Settings = () => {
               </div>
               <div>
                 <label htmlFor="shop-address" className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5 block">Dukaan ka address (bill par chhapega)</label>
-                <textarea id="shop-address" rows={2} maxLength={200} defaultValue={getShopAddress()} placeholder="12, MG Road, Bhopal 462001"
-                  onBlur={e => { if (e.target.value.trim() !== getShopAddress()) { if (setShopAddress(e.target.value)) toast.success('Address save ho gaya'); else toast.error('Address save nahi hua'); } }}
+                <textarea id="shop-address" rows={2} maxLength={300} value={profile.address || ''} placeholder="12, MG Road, Bhopal 462001"
+                  onChange={e => setProfile({ ...profile, address: e.target.value })}
                   className="w-full p-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg outline-none focus:border-blue-500 text-sm"/>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Address abhi isi device par save hota hai. Har billing computer par ek baar likhein.</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">6 digit PIN bhi likhein: e-invoice aur e-way bill ke liye zaroori hai.</p>
+              </div>
+              <div>
+                <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300"><input type="checkbox" checked={config.roundOff !== false} onChange={e => setConfig({ ...config, roundOff: e.target.checked })}/> Bill ka total poore rupaye me (round off)</label>
               </div>
               <div>
                 <label className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-1 block transition-colors">Default Print Theme</label>
@@ -502,6 +519,16 @@ const Settings = () => {
                 </div>
               </div>
 
+              <div className="bg-emerald-50 dark:bg-emerald-900/20 p-5 rounded-xl border border-emerald-200 dark:border-emerald-800/50 space-y-3">
+                <h3 className="font-bold text-emerald-800 dark:text-emerald-400 text-sm">Udhaar reminder WhatsApp se</h3>
+                <p className="text-xs text-emerald-700 dark:text-emerald-300">Upar wali key ke saath Meta ka Phone number ID aur ek approved template chahiye. Template me 4 jagah honi chahiye: {'{{1}}'} naam, {'{{2}}'} dukaan, {'{{3}}'} rakam, {'{{4}}'} bill number.</p>
+                <div className="grid md:grid-cols-2 gap-3">
+                  <input aria-label="WhatsApp phone number ID" placeholder="Phone number ID" value={config.whatsappPhoneId || ''} onChange={e => setConfig({ ...config, whatsappPhoneId: e.target.value })} className="p-2.5 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700/50 text-slate-800 dark:text-slate-100 rounded-lg outline-none text-sm"/>
+                  <input aria-label="WhatsApp template name" placeholder="Template ka naam" value={config.whatsappTemplate || ''} onChange={e => setConfig({ ...config, whatsappTemplate: e.target.value })} className="p-2.5 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700/50 text-slate-800 dark:text-slate-100 rounded-lg outline-none text-sm"/>
+                </div>
+                <label className="flex items-center gap-2 text-sm font-medium text-emerald-900 dark:text-emerald-200"><input type="checkbox" checked={!!config.autoDueReminder} onChange={e => setConfig({ ...config, autoDueReminder: e.target.checked })}/> 7 din se purane udhaar par hafte me ek baar apne aap reminder (WhatsApp ya email)</label>
+              </div>
+
               {/* Gemini AI */}
               <div className="bg-indigo-50 dark:bg-indigo-900/20 p-5 rounded-xl border border-indigo-200 dark:border-indigo-800/50 transition-colors">
                 <div className="flex items-center gap-2 mb-4"><Cpu className="text-indigo-500 dark:text-indigo-400"/><h3 className="font-bold text-indigo-800 dark:text-indigo-400 transition-colors">Google Gemini AI</h3></div>
@@ -538,7 +565,7 @@ const Settings = () => {
                     </div>
                   </div>
                 </div>
-                <p className="text-[10px] text-sky-600 dark:text-sky-400 mt-2 transition-colors">If left blank, the platform default Razorpay account will be used.</p>
+                <p className="text-[10px] text-sky-600 dark:text-sky-400 mt-2 transition-colors">Khaali rahega to online payment band rahega. UPI QR phir bhi chalega.</p>
               </div>
 
               {/* 🔥 UPI ID — Static QR (no Razorpay needed) */}
@@ -676,6 +703,12 @@ const Settings = () => {
                     {pinLoading ? <><RefreshCw size={16} className="animate-spin"/> Saving...</> : <><KeyRound size={16}/> {pinSet ? 'Change PIN' : 'Set PIN'}</>}
                   </button>
                 </div>
+              </div>
+
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700">
+                <h3 className="font-black text-slate-800 dark:text-slate-100 mb-1">Data ka backup</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">Bill, stock, customer, kharid: sab ek file me. Password aur API key isme nahi hoti.</p>
+                <button onClick={downloadBackup} className="bg-slate-800 dark:bg-slate-700 text-white font-bold text-sm px-4 py-2.5 rounded-lg">Backup download karein</button>
               </div>
 
               {/* ── Change Password ─────────────────────────────────────── */}

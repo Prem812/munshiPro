@@ -86,11 +86,13 @@ export class GstController {
       this.db.purchase.aggregate({ where: { adminId: me.shopId, date: { gte, lt }, supplier: { gstin: { not: null } } }, _sum: { taxableAmount: true, cgst: true, sgst: true, igst: true } }),
       this.db.debitNote.aggregate({ where: { adminId: me.shopId, date: { gte, lt }, supplier: { gstin: { not: null } } }, _sum: { taxable: true, cgst: true, sgst: true, igst: true } }),
     ]);
+    const zero = (items: unknown) => sum((items as any[]).filter(i => !n(i.gstRate)), i => i.taxableAmt);
+    const nil = (inter: boolean) => r2(sum(inv.filter(i => i.isInterState === inter), i => zero(i.items)) - sum(cn.filter(c => c.invoice.isInterState === inter), c => zero(c.items)));
     const part = (f: (i: { partyGstin: string | null; isInterState: boolean }) => boolean) => r2(sum(inv.filter(f), i => i.totalTaxable) - sum(cn.filter(c => f(c.invoice)), c => c.taxable));
     const itc = { taxable: r2(n(buy._sum.taxableAmount) - n(dn._sum.taxable)), cgst: r2(n(buy._sum.cgst) - n(dn._sum.cgst)), sgst: r2(n(buy._sum.sgst) - n(dn._sum.sgst)), igst: r2(n(buy._sum.igst) - n(dn._sum.igst)) };
     return {
       firmName: me.shop.firmName, gstin: me.shop.gstin, period: period(m), invoiceCount: inv.length, totalSales: t.total, totalTaxable: t.taxable, totalCgst: t.cgst, totalSgst: t.sgst, totalIgst: t.igst, totalTax: r2(t.cgst + t.sgst + t.igst),
-      b2bTaxable: part(i => !!i.partyGstin), b2cTaxable: part(i => !i.partyGstin), intraStateTaxable: part(i => !i.isInterState), interStateTaxable: part(i => i.isInterState), itc: { ...itc, total: r2(itc.cgst + itc.sgst + itc.igst) },
+      b2bTaxable: part(i => !!i.partyGstin), b2cTaxable: part(i => !i.partyGstin), nilTaxable: r2(nil(false) + nil(true)), intraStateTaxable: r2(part(i => !i.isInterState) - nil(false)), interStateTaxable: r2(part(i => i.isInterState) - nil(true)), itc: { ...itc, total: r2(itc.cgst + itc.sgst + itc.igst) },
     };
   }
 
@@ -147,26 +149,34 @@ export class GstController {
     const group = <T,>(rows: T[], key: (r: T) => string) => { const g = new Map<string, T[]>(); rows.forEach(r => g.set(key(r), [...(g.get(key(r)) ?? []), r])); return [...g]; };
     const big = (i: { partyGstin: string | null; isInterState: boolean; grandTotal: unknown }) => !i.partyGstin && i.isInterState && n(i.grandTotal) > B2CL_LIMIT;
     const small = new Map<string, any>();
-    const addSmall = (v: any, items: any[], sign: number) => items.forEach(i => {
+    // 0% goods go to Table 8, not to the rate-wise tables
+    const taxed = (items: any[]) => items.filter(i => n(i.gstRate) > 0), nil = new Map<string, number>();
+    const addNil = (v: any, items: any[], sign: number) => items.filter(i => !n(i.gstRate)).forEach(i => {
+      const k = `${v.isInterState ? 'INTR' : 'INTRA'}${v.partyGstin ? 'B2B' : 'B2C'}`; nil.set(k, (nil.get(k) ?? 0) + sign * n(i.taxableAmt));
+    });
+    inv.forEach(i => addNil(i, i.items, 1)); cn.forEach(c => addNil(c.invoice, c.items as any[], -1));
+    const itms = (items: any[], inter: boolean) => byRate(taxed(items), inter), hasTax = (x: { items: unknown }) => taxed(x.items as any[]).length > 0;
+    const addSmall = (v: any, items: any[], sign: number) => taxed(items).forEach(i => {
       const k = `${pos(v.partyState)}|${n(i.gstRate)}`, x = small.get(k) ?? { sply_ty: v.isInterState ? 'INTER' : 'INTRA', pos: pos(v.partyState), typ: 'OE', rt: n(i.gstRate), txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
       x.txval += sign * n(i.taxableAmt); x.iamt += sign * n(i.igstAmt); x.camt += sign * n(i.cgstAmt); x.samt += sign * n(i.sgstAmt); small.set(k, x);
     });
     inv.filter(i => !i.partyGstin && !big(i)).forEach(i => addSmall(i, i.items, 1));
     cn.filter(c => !c.invoice.partyGstin && !big(c.invoice)).forEach(c => addSmall(c.invoice, c.items as any[], -1));
-    const hsnRow = (h: any, k: number) => ({ num: k + 1, hsn_sc: h.hsn, desc: String(h.description).slice(0, 30), uqc: h.uqc, qty: h.quantity, rt: h.gstRate, txval: h.taxable, iamt: h.igst, camt: h.cgst, samt: h.sgst, csamt: 0 });
-    const docs = (rows: { no: string }[], num: number, name: string) => rows.length ? [{ doc_num: num, doc_typ: name, docs: [{ num: 1, from: rows[0].no, to: rows[rows.length - 1].no, totnum: rows.length, cancel: 0, net_issue: rows.length }] }] : [];
+    const hsnRow = (h: any, k: number) => ({ hsn_sc: h.hsn, num: k + 1, desc: String(h.description).slice(0, 30), ...(String(h.hsn).startsWith('99') ? { uqc: 'NA', qty: 0 } : { uqc: h.uqc, qty: h.quantity }), rt: h.gstRate, txval: h.taxable, iamt: h.igst, camt: h.cgst, samt: h.sgst, csamt: 0 });
+    const docs = (rows: { no: string }[], num: number) => rows.length ? [{ doc_num: num, docs: [{ num: 1, from: rows[0].no, to: rows[rows.length - 1].no, totnum: rows.length, cancel: 0, net_issue: rows.length }] }] : [];
     const sorted = (a: string[]) => a.sort().map(no => ({ no }));
     const out = {
       gstin: me.shop.gstin, fp: `${m.slice(5)}${m.slice(0, 4)}`, version: 'GST3.2.2', hash: 'hash',
-      b2b: group(inv.filter(i => i.partyGstin), i => i.partyGstin!).map(([ctin, rows]) => ({ ctin, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), pos: pos(i.partyState), rchrg: 'N', inv_typ: 'R', itms: byRate(i.items, i.isInterState) })) })),
-      b2cl: group(inv.filter(big), i => pos(i.partyState)).map(([p, rows]) => ({ pos: p, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), itms: byRate(i.items, true) })) })),
+      b2b: group(inv.filter(i => i.partyGstin && hasTax(i)), i => i.partyGstin!).map(([ctin, rows]) => ({ ctin, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), pos: pos(i.partyState), rchrg: 'N', inv_typ: 'R', itms: itms(i.items, i.isInterState) })) })),
+      b2cl: group(inv.filter(i => big(i) && hasTax(i)), i => pos(i.partyState)).map(([p, rows]) => ({ pos: p, inv: rows.map(i => ({ inum: i.invoiceNumber, idt: dt(i.date), val: n(i.grandTotal), itms: itms(i.items, true) })) })),
       b2cs: [...small.values()].map(x => ({ ...x, txval: r2(x.txval), iamt: r2(x.iamt), camt: r2(x.camt), samt: r2(x.samt) })),
-      cdnr: group(cn.filter(c => c.invoice.partyGstin), c => c.invoice.partyGstin!).map(([ctin, rows]) => ({ ctin, nt: rows.map(c => ({ ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), rchrg: 'N', inv_typ: 'R', itms: byRate(c.items as any[], c.invoice.isInterState) })) })),
-      cdnur: cn.filter(c => big(c.invoice)).map(c => ({ typ: 'B2CL', ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), itms: byRate(c.items as any[], true) })),
+      cdnr: group(cn.filter(c => c.invoice.partyGstin && hasTax(c)), c => c.invoice.partyGstin!).map(([ctin, rows]) => ({ ctin, nt: rows.map(c => ({ ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), rchrg: 'N', inv_typ: 'R', itms: itms(c.items as any[], c.invoice.isInterState) })) })),
+      cdnur: cn.filter(c => big(c.invoice) && hasTax(c)).map(c => ({ typ: 'B2CL', ntty: 'C', nt_num: c.number, nt_dt: dt(c.date), val: n(c.total), pos: pos(c.invoice.partyState), itms: itms(c.items as any[], true) })),
+      nil: { inv: [...nil].map(([sply_ty, v]) => ({ sply_ty, expt_amt: 0, nil_amt: r2(v), ngsup_amt: 0 })) },
       hsn: { hsn_b2b: this.hsn(inv.filter(i => i.partyGstin), cn.filter(c => c.invoice.partyGstin)).map(hsnRow), hsn_b2c: this.hsn(inv.filter(i => !i.partyGstin), cn.filter(c => !c.invoice.partyGstin)).map(hsnRow) },
-      doc_issue: { doc_det: [...docs(sorted(inv.map(i => i.invoiceNumber)), 1, 'Invoices for outward supply'), ...docs(sorted(cn.map(c => c.number)), 5, 'Credit Note')] },
+      doc_issue: { doc_det: [...docs(sorted(inv.map(i => i.invoiceNumber)), 1), ...docs(sorted(cn.map(c => c.number)), 5)] },
     };
-    res.type('application/json').attachment(`GSTR1_${me.shop.gstin}_${m}.json`).send(JSON.stringify(out, null, 1));
+    res.type('application/json').attachment(`GSTR1_${me.shop.gstin}_${m}.json`).send(JSON.stringify(Object.fromEntries(Object.entries(out).filter(([, v]) => !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && v !== null && 'inv' in v && !v.inv.length))), null, 1));
   }
 
   // ── E-invoice and e-way bill ──

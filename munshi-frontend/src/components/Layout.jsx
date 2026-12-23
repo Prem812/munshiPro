@@ -18,6 +18,8 @@ const PAGE_TITLES = {
   '/expenses':       'Expenses',
   '/order-list':     'Auto Order List',
   '/smart-inventory': 'Smart Inventory',
+  '/documents':      'Quotation / Challan',
+  '/dues':           'Udhaar Khata',
   '/reports':        'Reports',
   '/gst-return':     'GST Returns',
   '/e-invoice':      'E-Invoice & EWB',

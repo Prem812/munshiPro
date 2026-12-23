@@ -4,13 +4,21 @@
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import path from 'node:path';
+import http from 'node:http';
 import pg from 'pg';
 import { io } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const DB = process.env.TEST_DATABASE_URL, PORT = 3999, URL_ = `http://127.0.0.1:${PORT}`, root = path.resolve(import.meta.dirname, '..');
-const env = { ...process.env, DATABASE_URL: DB, PORT: String(PORT), JWT_SECRET: 'test'.repeat(10), APP_SECRET: 'secret'.repeat(8), SUPERADMIN_MOBILE: '9000000001', SUPERADMIN_PASSWORD: 'super1234', RATE_LIMIT: '100000', JOBS: 'off', NODE_ENV: 'test', TWILIO_ACCOUNT_SID: '', SMTP_USER: '', RAZORPAY_KEY_ID: 'rzp_test', RAZORPAY_KEY_SECRET: 'plat-secret', TRUST_PROXY: '1' };
-let server: ChildProcess, sql: pg.Client;
+const env = { ...process.env, DATABASE_URL: DB, PORT: String(PORT), JWT_SECRET: 'test'.repeat(10), APP_SECRET: 'secret'.repeat(8), SUPERADMIN_MOBILE: '9000000001', SUPERADMIN_PASSWORD: 'super1234', RATE_LIMIT: '100000', JOBS: 'off', NODE_ENV: 'test', TWILIO_ACCOUNT_SID: '', SMTP_USER: '', RAZORPAY_KEY_ID: 'rzp_test', RAZORPAY_KEY_SECRET: 'plat-secret', RAZORPAY_API: 'http://127.0.0.1:3998', TRUST_PROXY: '1' };
+let server: ChildProcess, sql: pg.Client, qrPaid = false;
+/** Answers like Razorpay for the few calls we make */
+const gateway = http.createServer((q, r) => {
+  const say = (d: object) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(d)); };
+  if (q.url === '/orders') return say({ id: `order_${Date.now()}` });
+  if (q.url === '/payments/qr_codes') return say({ id: 'qr_1', image_url: 'https://x/qr.png' });
+  return say({ items: qrPaid ? [{ id: 'pay_qr', status: 'captured', amount: 10000 }] : [] });
+});
 
 const call = async (token: string, method: string, url: string, body?: unknown, headers = {}) => {
   const r = await fetch(URL_ + url, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -33,6 +41,7 @@ describe.skipIf(!DB)('server', () => {
     if (!/test/.test(new URL(DB!).pathname)) throw new Error('Database name must contain "test": it gets wiped');
     await sql.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
     execFileSync('node', ['dist/scripts/migrate.js'], { cwd: root, env }); execFileSync('node', ['dist/scripts/seed.js'], { cwd: root, env });
+    gateway.listen(3998);
     server = spawn('node', ['dist/main.js'], { cwd: root, env, stdio: ['ignore', 'inherit', 'inherit'] });
     for (let i = 0; i < 60; i++) { try { if ((await fetch(`${URL_}/health`)).ok) break; } catch { /* starting */ } await new Promise(r => setTimeout(r, 250)); }
     sa = await login('9000000001', 'super1234');
@@ -42,7 +51,7 @@ describe.skipIf(!DB)('server', () => {
     for (const [t, f] of [[A, 'Shop A'], [B, 'Shop B']]) await ok(t, 'PUT', '/users/admin/onboarding', { newPassword: 'owner1234', name: 'Owner', firmName: f, gstin: '23AAPFU0939F1Z3' });
     E = '';
   });
-  afterAll(async () => { server?.kill(); await sql?.end(); });
+  afterAll(async () => { server?.kill(); gateway.close(); await sql?.end(); });
 
   it('login: wrong password, lock after 5, logout ends the token', async () => {
     await no(401, '', 'GET', '/products'); await no(401, 'rubbish', 'GET', '/products');
@@ -227,6 +236,12 @@ describe.skipIf(!DB)('server', () => {
     await no(400, A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 1 }], { ...pay, razorpaySignature: 'bad' }));
     const { invoice } = await ok(A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 1 }], { ...pay, razorpaySignature: sig })); expect(invoice).toMatchObject({ paidAmount: 60, dueAmount: 40 });   // what Razorpay took, not what the page said
     await no(400, A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 1 }], { ...pay, razorpaySignature: sig })); expect(await stockOf(p.id)).toBe(4);
+    // QR: the server asks the gateway, and records the money once
+    const { invoice: u } = await ok(A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 1 }], { fullPayment: false, paidAmount: 0 })); await ok(A, 'POST', `/payments/invoice/${u.id}/upi-qr`);
+    expect((await ok(A, 'GET', `/payments/invoice/${u.id}/status`)).paymentStatus).toBe('UNPAID'); qrPaid = true;
+    await Promise.all([1, 2, 3].map(() => ok(A, 'GET', `/payments/invoice/${u.id}/status`))); expect(await ok(A, 'GET', `/invoices/${u.id}`)).toMatchObject({ paymentStatus: 'PAID', paidAmount: 100 });
+    const o = await ok(sa, 'GET', '/plans'), before = await ok(A, 'GET', '/auth/session'), po = await ok(A, 'POST', '/payments/razorpay/order', { planType: 'STARTER', billingMode: 'monthly' }); expect(po.amount).toBe(o.find((x: any) => x.name === 'STARTER').price);
+    await no(400, A, 'POST', '/payments/razorpay/verify', { razorpay_order_id: po.orderId, razorpay_payment_id: 'p9', razorpay_signature: 'x' }); expect((await ok(A, 'GET', '/auth/session')).planType).toBe(before.planType);
   });
 
   it('GST return, e-invoice JSON, Tally', async () => {
@@ -237,6 +252,10 @@ describe.skipIf(!DB)('server', () => {
     expect(g.totals.taxable).toBe(Math.round((sum(all, x => x.totalTaxable) - sum(cn, c => c.taxable)) * 100) / 100); expect(sum(g.hsnSummary, h => h.taxable)).toBe(g.totals.taxable);
     const b3 = await ok(A, 'GET', '/gst-return/gstr3b'); expect(Math.round((b3.b2bTaxable + b3.b2cTaxable) * 100) / 100).toBe(b3.totalTaxable);
     const j = await ok(A, 'GET', '/gst-return/gstr1-json'); expect(j.b2b[0].inv[0]).toMatchObject({ inum: i.invoiceNumber, pos: '27' }); expect(j.doc_issue.doc_det[0].docs[0].totnum).toBe(all.length);
+    const milk = await product({ name: 'Loose milk', stock: 5, gstRate: 0, hsnCode: '0401' }); await ok(A, 'POST', '/invoices', bill([{ productId: milk.id, quantity: 1 }, { productId: p.id, quantity: 1 }], { customerMobile: '9555555555', customerGstin: '27AAPFU0939F1ZV' })); await ok(A, 'POST', '/invoices', bill([{ productId: milk.id, quantity: 2 }]));
+    const k = await ok(A, 'GET', '/gst-return/gstr1-json'), t = (await ok(A, 'GET', '/gst-return/gstr1')).totals.taxable, lines = (a: any[] = [], f: string) => sum(a.flatMap(x => x[f]).flatMap((x: any) => x.itms), x => x.itm_det.txval);
+    expect(k.nil.inv.find((x: any) => x.sply_ty === 'INTRB2B').nil_amt).toBe(milk.basePrice); expect((k.b2cs ?? []).some((x: any) => x.rt === 0)).toBe(false);
+    expect(Math.round((lines(k.b2b, 'inv') + lines(k.b2cl, 'inv') + sum(k.b2cs ?? [], x => x.txval) + sum(k.nil.inv, x => x.nil_amt) - lines(k.cdnr, 'nt') - sum((k.cdnur ?? []).flatMap((x: any) => x.itms), x => x.itm_det.txval)) * 100) / 100).toBe(t);
     const csv = await ok(A, 'GET', '/gst-return/download-csv'); expect(csv).toContain(`"'=Evil & Co"`);
     let e = await ok(A, 'POST', `/gst-return/e-invoice/${i.id}`); expect(e.missing[0]).toContain('Dukaan ka pata');
     await ok(A, 'PUT', '/settings/profile', { firmName: 'Shop A', state: 'Madhya Pradesh', address: '12 MG Road, Bhopal 462001', firmPrefix: 'AAA' }); e = await ok(A, 'POST', `/gst-return/e-invoice/${i.id}`);

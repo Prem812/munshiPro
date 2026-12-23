@@ -3,6 +3,7 @@ import { LifeBuoy, Send, MessageSquare, Clock, ArrowLeft, CheckCircle2, ShieldAl
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { SOCKET_URL } from '../config';
+import { getToken } from '../utils/session';
 import { toList } from '../utils/list';
 import { io } from 'socket.io-client';
 
@@ -32,7 +33,7 @@ const SuperAdminTickets = () => {
     fetchGlobalTickets();
 
     const socket = io(SOCKET_URL, {
-      query: { userId: currentUserId },
+      auth: { token: getToken() },
       transports: ['websocket'],
     });
     socketRef.current = socket;

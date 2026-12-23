@@ -13,6 +13,8 @@ import { useLocation } from 'react-router-dom';
 import { GST_RATES, gstRateOptions, isOldGstRate, priceWithoutGst } from '../utils/gst';
 import { daysToExpiry, META_KEYS, readStockMeta } from '../utils/stockMeta';
 import * as XLSX from 'xlsx';
+import VariantMaker from '../components/VariantMaker';
+import { getUser } from '../utils/session';
 
 // ── Tiny EAN barcode SVG renderer ────────────────────────────────────────────
 function EanBarcode({ value = '', width = 180, height = 60 }) {
@@ -76,8 +78,12 @@ const Inventory = () => {
   const initialFormState = {
     name:'', brand:'', sku:'', hsnCode:'', unit:'PCS',
     purchasePrice:'', basePrice:'', gstRate:'18',
-    minQuantity:'0', maxQuantity:'0'
+    minQuantity:'0', maxQuantity:'0', trackSerial:false
   };
+  const [serialText, setSerialText] = useState('');
+  const [showVariants, setShowVariants] = useState(false);
+  const me = getUser();
+  const canEdit = me.role !== 'EMPLOYEE' || !!me.permissions?.canManageInventory;
   const [formData,         setFormData]         = useState(initialFormState);
   const [locations,        setLocations]        = useState([{ isExisting:false, locationId:'', name:'', description:'', quantity:'' }]);
   const [additionalDetails,setAdditionalDetails]= useState([{ key:'', value:'' }]);
@@ -146,8 +152,9 @@ const Inventory = () => {
       hsnCode: product.hsnCode||'', unit: product.unit,
       purchasePrice: product.purchasePrice||'', basePrice: product.basePrice||'',
       gstRate: String(product.gstRate ?? '18'), minQuantity: product.minQuantity||'0',
-      maxQuantity: product.maxQuantity||'0'
+      maxQuantity: product.maxQuantity||'0', trackSerial: !!product.trackSerial
     });
+    setSerialText('');
     setLocations(product.locations?.length
       ? product.locations.map(pl => ({ isExisting:true, locationId:pl.location.id, name:pl.location.name, description:pl.location.description||'', quantity:pl.quantity }))
       : [{ isExisting:false, locationId:'', name:'', description:'', quantity:'' }]
@@ -183,6 +190,7 @@ const Inventory = () => {
         maxQuantity: Number(formData.maxQuantity),
         // On edit an empty object is sent too, otherwise a removed expiry date would stay
         additionalInfo: editingId || Object.keys(infoJson).length ? infoJson : undefined,
+        serials: serialText.trim() ? serialText.split(/[\s,;]+/).filter(Boolean) : undefined,
         locations: validLocs.map(l => ({ isExisting:l.isExisting, locationId:l.locationId, name:l.name, description:l.description, quantity:Number(l.quantity) }))
       };
       if (editingId) { await api.put(`/products/${editingId}`, payload); toast.success('Updated!'); }
@@ -222,8 +230,9 @@ const Inventory = () => {
         toast.loading(`Importing ${formatted.length} products...`, { id:'imp' });
         const res = await api.post('/products/bulk', { products: formatted });
         toast.success(`✅ ${res.data.successCount} imported, ❌ ${res.data.errorCount} failed`, { id:'imp' });
+        if (res.data.errors?.length) toast.error(res.data.errors.slice(0, 4).map(x => `Row ${x.row + 1} ${x.name}: ${x.message}`).join('\n'), { duration: 12000 });
         fetchProducts();
-      } catch { toast.error('Import failed', { id:'imp' }); }
+      } catch (err) { toast.error(err.response?.data?.message || 'Import failed', { id:'imp' }); }
       finally { if (fileInputRef.current) fileInputRef.current.value = ''; }
     };
     reader.readAsBinaryString(file);
@@ -286,7 +295,8 @@ const Inventory = () => {
           <button onClick={handleExport} className="bg-slate-700 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
             <Download size={15}/> Export
           </button>
-          <button onClick={() => { setEditingId(null); setMeta({}); setFinalPrice(null); setFormData(initialFormState); setLocations([{isExisting:false,locationId:'',name:'',description:'',quantity:''}]); setAdditionalDetails([{key:'',value:''}]); setIsModalOpen(true); }} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
+          {canEdit && <button onClick={() => setShowVariants(true)} className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm"><Layers size={15}/> Size / colour</button>}
+          <button onClick={() => { setSerialText(''); setEditingId(null); setMeta({}); setFinalPrice(null); setFormData(initialFormState); setLocations([{isExisting:false,locationId:'',name:'',description:'',quantity:''}]); setAdditionalDetails([{key:'',value:''}]); setIsModalOpen(true); }} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
             <Plus size={16}/> Add Product
           </button>
         </div>
@@ -542,6 +552,7 @@ const Inventory = () => {
           </div>
         </div>
       )}
+      {showVariants && <VariantMaker onClose={() => setShowVariants(false)} onSaved={() => { setShowVariants(false); fetchProducts(); }}/>}
       {previewProd && (
         <div className="fixed inset-0 z-50 flex">
           <div className="flex-1 bg-black/60 backdrop-blur-sm" onClick={() => setPreviewProd(null)}/>
@@ -626,6 +637,14 @@ const Inventory = () => {
                   )}
                 </div>
               </div>
+              {(previewProd.batches || []).some(b => b.batchNo || b.expiryDate) && (
+                <div className="p-5 border-b border-slate-100 dark:border-slate-800">
+                  <p className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-3">Batch (upar wala pehle bikega)</p>
+                  <table className="w-full text-xs text-slate-700 dark:text-slate-300"><tbody>{previewProd.batches.map(b => (
+                    <tr key={b.id} className="border-t border-slate-100 dark:border-slate-800"><td className="py-1.5 font-bold">{b.batchNo || 'Bina batch'}</td><td className={b.expired ? 'text-red-600 dark:text-red-400 font-bold' : ''}>{b.expiryDate ? `${b.expired ? 'Expired' : 'Exp'} ${b.expiryDate.split('-').reverse().join('/')}` : '-'}</td><td>{b.locationName}</td><td className="text-right font-bold">{b.quantity} {previewProd.unit}</td></tr>
+                  ))}</tbody></table>
+                </div>
+              )}
               <div className="p-5 border-b border-slate-100 dark:border-slate-800 transition-colors">
                 <p className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-3 transition-colors">
                   Stock Locations ({previewProd.locations?.length || 0} locations)
@@ -847,6 +866,9 @@ const Inventory = () => {
                     </label>
                   ))}
                 </div>
+                {editingId && new Set((products.find(p => p.id === editingId)?.batches || []).map(b => `${b.batchNo}|${b.expiryDate}`)).size > 1 && <p className="text-xs text-amber-700 dark:text-amber-400 mt-2">Is product ke kai batch hain. Expiry aur batch yahan se nahi badlenge; upar "Dekhein" me batch list hai.</p>}
+                <label className="flex items-center gap-2 mt-3 text-sm font-medium text-slate-700 dark:text-slate-200"><input type="checkbox" checked={!!formData.trackSerial} onChange={e => setFormData({ ...formData, trackSerial: e.target.checked })}/> Har piece ka serial / IMEI number hai (mobile, TV…)</label>
+                {formData.trackSerial && <label className="block mt-2 text-xs font-medium text-slate-600 dark:text-slate-300">Naye serial number, ek line me ek<textarea rows={3} aria-label="Serial numbers" value={serialText} onChange={e => setSerialText(e.target.value)} className="mt-1 w-full p-2 font-mono text-sm rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"/></label>}
                 {Number(meta.mrp) > 0 && Number(calcFinal()) > Number(meta.mrp) && <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-2">Customer price MRP se zyada hai.</p>}
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors">

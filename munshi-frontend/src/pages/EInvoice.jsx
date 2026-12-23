@@ -11,6 +11,23 @@ import api  from '../api/axiosConfig';
 const fmt  = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}`;
 const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' }) : '—';
 
+/** The number the government portal gave back, entered by hand */
+const PortalNumber = ({ fields, onSave, onDone }) => {
+  const [v, setV] = useState({});
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { toast.success((await onSave(v)).data.message); onDone(); } catch (e) { toast.error(e.response?.data?.message || 'Save nahi hua'); } finally { setBusy(false); }
+  };
+  return (
+    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+      <p className="text-xs font-bold text-slate-600 dark:text-slate-300">Portal se mila number</p>
+      {fields.map(([k, l, type]) => <input key={k} type={type || 'text'} aria-label={l} placeholder={l} value={v[k] || ''} onChange={e => setV({ ...v, [k]: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none"/>)}
+      <button onClick={save} disabled={busy || !v[fields[0][0]]} className="w-full py-2 rounded-lg bg-emerald-600 disabled:opacity-50 text-white font-bold text-sm">Save karein</button>
+    </div>
+  );
+};
+
 export default function EInvoice() {
   const [tab,          setTab]          = useState('einvoice');   // 'einvoice' | 'ewaybill'
   const [search,       setSearch]       = useState('');
@@ -64,8 +81,7 @@ export default function EInvoice() {
         toast.success(data.message);
         loadGstStatus(selectedInv);
       } else {
-        toast('API key nahi hai — JSON file download ho rahi hai', { icon: '📥' });
-        downloadEInvoiceJSON(selectedInv);
+        portalFile(data);
       }
     },
     onError: (e) => toast.error(e.response?.data?.message || 'E-Invoice generate nahi ho paya'),
@@ -80,31 +96,20 @@ export default function EInvoice() {
         loadGstStatus(selectedInv);
         setShowWBForm(false);
       } else {
-        toast('API key nahi hai — JSON file download ho rahi hai', { icon: '📥' });
-        downloadEWayBillJSON(selectedInv, wbForm);
+        portalFile(data);
+        if (!data.missing?.length) setShowWBForm(false);
       }
     },
     onError: (e) => toast.error(e.response?.data?.message || 'E-Way Bill generate nahi ho paya'),
   });
 
-  const downloadEInvoiceJSON = (inv) => {
-    const blob = new Blob([JSON.stringify({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber }, null, 2)], {
-      type: 'application/json'
-    });
-    const a  = document.createElement('a');
-    a.href   = URL.createObjectURL(blob);
-    a.download = `e-invoice-${inv.invoiceNumber}.json`;
-    a.click();
-  };
-
-  const downloadEWayBillJSON = (inv, transport) => {
-    const blob = new Blob([JSON.stringify({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber, transport }, null, 2)], {
-      type: 'application/json'
-    });
-    const a  = document.createElement('a');
-    a.href   = URL.createObjectURL(blob);
-    a.download = `e-way-bill-${inv.invoiceNumber}.json`;
-    a.click();
+  /** Direct filing needs a paid GSP account, so the file goes to the portal by hand */
+  const portalFile = (data) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data.json, null, 2)], { type: 'application/json' }));
+    a.download = data.fileName; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    if (data.missing?.length) toast.error(data.message, { duration: 9000 }); else toast.success(data.message, { duration: 9000 });
   };
 
   return (
@@ -113,7 +118,7 @@ export default function EInvoice() {
         <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 transition-colors">
           <FileText className="text-indigo-600 dark:text-indigo-400" /> E-Invoicing & E-Way Bill
         </h1>
-        <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5 transition-colors">IRN generate karo • E-Way Bill banao • NIC IRP Integration</p>
+        <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5 transition-colors">JSON banayein, sarkari portal par upload karein, IRN yahan daalein</p>
       </div>
       <div className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 text-sm text-indigo-700 dark:text-indigo-300 transition-colors">
         <p className="font-bold mb-1">Ye features kab use kare?</p>
@@ -235,6 +240,7 @@ export default function EInvoice() {
                   </div>
                 </div>
               </div>
+              {gstStatus.missing?.length > 0 && <div className="p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300"><b>Portal ke liye ye baaki hai:</b><ul className="list-disc pl-4 mt-1">{gstStatus.missing.map(m => <li key={m}>{m}</li>)}</ul></div>}
               {tab === 'einvoice' && (
                 <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 transition-colors">
                   <h3 className="font-black text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2 transition-colors">
@@ -262,18 +268,18 @@ export default function EInvoice() {
                       {!gstStatus.isEligible?.eInvoice && (
                         <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl p-3 text-xs text-amber-700 dark:text-amber-400 transition-colors">
                           Ye B2C invoice hai — E-Invoice sirf B2B (GSTIN wale buyers) ke liye hoti hai.
-                          Fir bhi generate kar sakte ho agar zaroorat ho.
                         </div>
                       )}
 
-                      <button onClick={() => eInvMut.mutate(selectedInv.id)} disabled={eInvMut.isPending} className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors">
+                      <button onClick={() => eInvMut.mutate(selectedInv.id)} disabled={eInvMut.isPending || !gstStatus.isEligible?.eInvoice} className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors">
                         {eInvMut.isPending
                           ? <><Loader size={15} className="animate-spin"/> Generating...</>
-                          : <><Send size={15}/> E-Invoice Generate Karo</>
+                          : <><Send size={15}/> E-Invoice JSON banayein</>
                         }
                       </button>
 
-                      <p className="text-xs text-slate-400 dark:text-slate-500 text-center transition-colors">API key nahi hai to JSON download hoga — IRP portal pe manually upload karo</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">1. JSON download karein. 2. <a className="underline font-bold" href="https://einvoice1.gst.gov.in" target="_blank" rel="noreferrer">einvoice1.gst.gov.in</a> par Bulk Upload karein. 3. Portal se mila IRN neeche save karein.</p>
+                      <PortalNumber key={`irn-${selectedInv.id}`} fields={[['irn', 'IRN (64 akshar)'], ['ackNo', 'Ack number'], ['ackDate', 'Ack date', 'date']]} onSave={b => api.put(`/gst-return/e-invoice/${selectedInv.id}`, b)} onDone={() => loadGstStatus(selectedInv)}/>
                     </div>
                   )}
                 </div>
@@ -297,6 +303,7 @@ export default function EInvoice() {
                         </div>
                       )}
 
+                      <PortalNumber key={`ewb-${selectedInv.id}`} fields={[['no', 'E-way bill number (12 digit)'], ['expiry', 'Kab tak valid', 'date']]} onSave={b => api.put(`/gst-return/e-way-bill/${selectedInv.id}`, b)} onDone={() => loadGstStatus(selectedInv)}/>
                       {!showWBForm ? (
                         <button onClick={() => setShowWBForm(true)} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors">
                           <Truck size={15}/> Transport Details Bharo
@@ -347,7 +354,7 @@ export default function EInvoice() {
                               className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors" >
                               {eWBMut.isPending
                                 ? <><Loader size={13} className="animate-spin"/> Generating...</>
-                                : <><Send size={13}/> Generate E-Way Bill</>
+                                : <><Send size={13}/> E-way bill JSON banayein</>
                               }
                             </button>
                           </div>

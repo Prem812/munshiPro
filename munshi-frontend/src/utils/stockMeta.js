@@ -1,5 +1,6 @@
-// Expiry, batch, MRP and supplier lead time live in the product's `additionalInfo`
-// JSON, which the backend already stores, so no new database column is needed.
+// Expiry and batch number belong to a stock batch. The server also puts those of the batch
+// that will be sold next into `additionalInfo`, where these screens read them;
+// MRP and supplier lead time are kept there directly.
 export const META_KEYS = { expiry: 'Expiry Date', batch: 'Batch No', mrp: 'MRP', leadDays: 'Lead Time (days)' };
 
 export const readStockMeta = (product) => {
@@ -23,3 +24,12 @@ export const daysToExpiry = (product, now = new Date()) => {
 };
 /** Goods can be sold up to and including the expiry date. */
 export const isExpired = (product, now) => { const d = daysToExpiry(product, now); return d !== null && d < 0; };
+
+/**
+ * Stock that may be sold: expired batches left out, and only one store's when `storeId` is given.
+ * A product cached before batches existed falls back to its plain stock.
+ */
+export const sellableStock = (p, storeId = '') => {
+  if (storeId && Array.isArray(p?.batches)) return Math.round(p.batches.filter(b => !b.expired && b.storeId === storeId).reduce((s, b) => s + Number(b.quantity), 0) * 1000) / 1000;
+  return Number(p?.sellableStock ?? p?.stock) || 0;
+};

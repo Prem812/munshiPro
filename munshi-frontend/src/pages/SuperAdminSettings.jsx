@@ -42,11 +42,11 @@ const Settings = () => {
     if (passwords.new !== passwords.confirm) return toast.error("Passwords do not match!");
     setLoading(true);
     try {
-      await api.patch('/users/profile/update', { password: passwords.new });
+      await api.put('/settings/password', { oldPassword: passwords.current, newPassword: passwords.new });
       toast.success("Password changed successfully!");
       setPasswords({ current: '', new: '', confirm: '' });
     } catch (err) {
-      toast.error("Failed to change password!");
+      toast.error(err.response?.data?.message || "Failed to change password!");
     } finally { setLoading(false); }
   };
 

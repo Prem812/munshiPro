@@ -1,4 +1,4 @@
-import { daysToExpiry, readStockMeta } from './stockMeta';
+import { daysToExpiry, readStockMeta, sellableStock } from './stockMeta';
 
 const DAY = 86400000;
 export const DEFAULTS = {
@@ -27,12 +27,13 @@ const collectSales = (invoices, today, windowDays) => {
       const id = i.productId || i.product?.id;
       const qty = (Number(i.quantity) || 0) - (Number(i.returnedQty) || 0);
       if (!id || qty <= 0) return;
-      const s = sales.get(id) || { byDay: new Map(), revenue: 0, qty: 0, lastSaleAgo: Infinity };
+      const s = sales.get(id) || { byDay: new Map(), revenue: 0, cost: 0, qty: 0, lastSaleAgo: Infinity };
       s.lastSaleAgo = Math.min(s.lastSaleAgo, ago);
       if (ago < windowDays) {
         s.byDay.set(ago, (s.byDay.get(ago) || 0) + qty);
         s.revenue += (Number(i.rate) || 0) * qty;
         s.qty += qty;
+        if (i.cost === undefined) s.cost = NaN; else s.cost += Number(i.cost);
       }
       sales.set(id, s);
     });
@@ -62,10 +63,11 @@ export const analyseStock = (products = [], invoices = [], onOrder = {}, options
   const days = Math.max(7, Math.min(o.windowDays, historyDays)); // at least a week, or one busy day looks like a trend
 
   const rows = products.map(p => {
-    const s = sales.get(p.id) || { byDay: new Map(), revenue: 0, qty: 0, lastSaleAgo: Infinity };
+    const s = sales.get(p.id) || { byDay: new Map(), revenue: 0, cost: 0, qty: 0, lastSaleAgo: Infinity };
     const { perDay, sd } = demand(s.byDay, days);
     const meta     = readStockMeta(p);
     const stock    = Number(p.stock) || 0;
+    const usable   = sellableStock(p);                         // expired goods cannot cover any demand
     const cost     = Number(p.purchasePrice) || 0;
     const min      = Number(p.minQuantity) || 0;
     const max      = Number(p.maxQuantity) || 0;
@@ -73,7 +75,7 @@ export const analyseStock = (products = [], invoices = [], onOrder = {}, options
     const ordered  = Number(onOrder[p.id]) || 0;
     const safety   = Z * sd * Math.sqrt(lead);
     const reorderAt = Math.max(min, Math.ceil(perDay * lead + safety));
-    const wholeStock = stock + ordered;
+    const wholeStock = usable + ordered;
 
     let target = Math.max(perDay * (lead + o.coverDays) + safety, perDay > 0 || min > 0 ? reorderAt : 0);
     if (perDay === 0 && min > 0) target = max || min * 2;      // no sales yet: fall back to the shop's own limits
@@ -85,19 +87,19 @@ export const analyseStock = (products = [], invoices = [], onOrder = {}, options
     const needsOrder = !dead && reorderAt > 0 && wholeStock <= reorderAt; // don't buy more of what isn't selling
     const orderQty   = needsOrder ? Math.max(0, Math.ceil(target - wholeStock - 1e-9)) : 0;
 
-    const daysLeft = perDay > 0 ? stock / perDay : null;
+    const daysLeft = perDay > 0 ? usable / perDay : null;
     const expiresIn = daysToExpiry(p, now);
     const expiryLoss = expiresIn === null || expiresIn > o.expiryDays ? 0
       : Math.max(0, stock - perDay * Math.max(0, expiresIn + 1));
     const overstock = !dead && daysLeft !== null && daysLeft > o.overstockDays;
 
-    const status = stock <= 0 && (perDay > 0 || min > 0) ? 'OUT'
+    const status = usable <= 0 && (perDay > 0 || min > 0) ? 'OUT'
       : needsOrder ? 'REORDER' : dead ? 'DEAD' : overstock ? 'OVERSTOCK' : 'OK';
 
     return {
       product: p, meta, stock, perDay, daysLeft, reorderAt, orderQty, ordered, status, dead, overstock,
       expiresIn, expiryLoss, soldQty: s.qty, revenue: s.revenue, lastSaleAgo: s.lastSaleAgo,
-      profit: s.revenue - cost * s.qty, value: Math.max(0, stock) * cost, lowData: s.byDay.size < 3,
+      profit: s.revenue - (Number.isFinite(s.cost) ? s.cost : cost * s.qty), value: Math.max(0, stock) * cost, lowData: s.byDay.size < 3,
     };
   });
 
@@ -111,3 +113,20 @@ export const analyseStock = (products = [], invoices = [], onOrder = {}, options
 
   return { rows, historyDays, days };
 };
+
+/**
+ * Batches that end within `within` days, and how much of each will probably be left:
+ * the batch that ends first is sold first, at the usual speed.
+ */
+export const expiringBatches = (rows, within = DEFAULTS.expiryDays, now = new Date()) => rows.flatMap(r => {
+  const batches = (r.product.batches || []).filter(b => b.expiryDate && b.quantity > 0).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+  let sold = 0;
+  return batches.map(b => {
+    const [y, m, d] = b.expiryDate.split('-').map(Number);
+    const days = Math.round((new Date(y, m - 1, d) - startOfDay(now)) / DAY);
+    const use = Math.min(Number(b.quantity), Math.max(0, r.perDay * Math.max(0, days + 1) - sold));
+    sold += use;
+    const left = Number(b.quantity) - use;
+    return { ...r, key: b.id, batch: b, expiresIn: days, qty: Number(b.quantity), left, loss: left * Number(b.cost ?? r.product.purchasePrice ?? 0) };
+  }).filter(b => b.expiresIn <= within);
+}).sort((a, b) => a.expiresIn - b.expiresIn);
