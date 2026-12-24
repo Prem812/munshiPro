@@ -1,0 +1,45 @@
+# munshiPro on Render: one web service (API + app on the same address) and one PostgreSQL.
+# Paid plans on purpose: free services sleep, and a free database is deleted after 30 days.
+# Render asks for SUPERADMIN_MOBILE and SUPERADMIN_PASSWORD once, when the Blueprint is created.
+services:
+  - type: web
+    name: munshipro
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    numInstances: 1 # login limits and support chat live in memory
+    buildCommand: npm --prefix munshi-backend run build:live
+    startCommand: cd munshi-backend && npm run db:migrate && npm run db:seed && exec node dist/main.js
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: ELECTRON_SKIP_BINARY_DOWNLOAD
+        value: "1"
+      - key: WEB_DIR
+        value: ../munshi-frontend/dist
+      - key: TRUST_PROXY # visitor > Cloudflare > Render
+        value: "2"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: munshipro-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_SECRET # encrypts the shops' Razorpay/WhatsApp keys: keep a copy outside Render
+        generateValue: true
+      - key: SUPERADMIN_MOBILE
+        sync: false
+      - key: SUPERADMIN_PASSWORD
+        sync: false
+
+databases:
+  - name: munshipro-db
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "17"
+    databaseName: munshipro
+    ipAllowList: [] # only the web service above can reach it

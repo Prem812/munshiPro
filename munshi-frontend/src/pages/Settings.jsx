@@ -310,7 +310,7 @@ const Settings = () => {
   const handleSavePassword = async () => {
     if (!passwords.oldPassword || !passwords.newPassword || !passwords.confirmPassword) return toast.error('All fields required!');
     if (passwords.newPassword !== passwords.confirmPassword) return toast.error('New passwords do not match!');
-    if (passwords.newPassword.length < 6) return toast.error('Min 6 characters');
+    if (passwords.newPassword.length < 8) return toast.error('Password kam se kam 8 akshar ka rakhein');
     setIsSaving(true);
     try {
       await api.put('/settings/password', { oldPassword: passwords.oldPassword, newPassword: passwords.newPassword });

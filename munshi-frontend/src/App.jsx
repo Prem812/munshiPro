@@ -66,7 +66,7 @@ import CustomerSettings     from './pages/CustomerSettings';
 import CustomerOrders       from './pages/CustomerOrders';
 import CustomerLoyalty      from './pages/CustomerLoyalty';
 import CustomerBookings     from './pages/CustomerBookings';
-import { AUTH_EVENT, clearSession, getToken, getUser } from './utils/session';       
+import { AUTH_EVENT, clearSession, getToken, getUser, homePath } from './utils/session';       
 
 const IpBlockedPage = ({ ip }) => (
   <div className="min-h-screen bg-slate-900 flex items-center justify-center p-6">
@@ -93,6 +93,8 @@ function App() {
   const [user,              setUser]              = useState(getUser);
   const role   = user?.role;
   const userId = user?.id;
+  // First login: the server accepts nothing but the new password, so the PIN screen must not cover that form
+  const settingUp = !!user?.requiresPasswordReset;
 
   // Login / logout happen without a page reload, so follow them here
   useEffect(() => {
@@ -110,13 +112,13 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (role !== 'ADMIN' && role !== 'EMPLOYEE') return;
+    if (settingUp || (role !== 'ADMIN' && role !== 'EMPLOYEE')) return;
     let active = true;
     api.get('/settings/check-ip')
       .then(res => { if (active) { setMyIp(res.data.ip); setIpBlocked(!!res.data.blocked); } })
       .catch(() => {});
     return () => { active = false; };
-  }, [role, userId]);
+  }, [role, userId, settingUp]);
 
   if (!maintenanceLoaded) return (
     <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-300 font-bold text-sm">
@@ -131,9 +133,9 @@ function App() {
 
   return (
     <Router>
-      {getToken() && (role === 'ADMIN' || role === 'EMPLOYEE') && <SyncManager/>}
-      <PinLock key={userId || 'guest'}/>
-      {getToken() && role && role !== 'CUSTOMER' && <AIChatbot/>}
+      {getToken() && !settingUp && (role === 'ADMIN' || role === 'EMPLOYEE') && <SyncManager/>}
+      {!settingUp && <PinLock key={userId || 'guest'}/>}
+      {getToken() && !settingUp && role && role !== 'CUSTOMER' && <AIChatbot/>}
       <Routes>
         {/* ── Public ─────────────────────────────────────────────────────── */}
         <Route path="/"                    element={<Login/>}/>
@@ -141,7 +143,7 @@ function App() {
         <Route path="/customer-onboarding" element={<CustomerOnboarding/>}/>
 
         {/* ── Admin / Employee ─────────────────────────────────────────────── */}
-        <Route element={<Layout/>}>
+        <Route element={settingUp ? <Navigate to={homePath(user)} replace/> : <Layout/>}>
           <Route path="/dashboard" element={<PermissionGuard perm="canViewDashboard"><Dashboard/></PermissionGuard>}/>
           <Route path="/billing" element={<PermissionGuard perm="canBill"><Billing/></PermissionGuard>}/>
           <Route path="/subscription" element={<PermissionGuard perm="canViewSubscription"><Subscription/></PermissionGuard>}/>

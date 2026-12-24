@@ -83,7 +83,7 @@ const ManageShops = () => {
   const handleCreateAdmin = async (e) => {
     e.preventDefault();
     if (newAdmin.mobile.length !== 10)  return toast.error('Mobile must be exactly 10 digits');
-    if (newAdmin.password.length < 6)   return toast.error('Password min 6 characters');
+    if (newAdmin.password.length < 8)   return toast.error('Password kam se kam 8 akshar ka rakhein');
     if (newAdmin.firmPrefix.length < 2) return toast.error('Firm prefix min 2 characters');
     if (newAdmin.email && !/^[^@]+@[^@]+\.[^@]+$/.test(newAdmin.email)) return toast.error('Invalid email address');
     setCreateLoading(true);
@@ -274,9 +274,9 @@ const ManageShops = () => {
                 <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest transition-colors">Temporary Password *</label>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-3.5 text-slate-400 dark:text-slate-500 transition-colors" size={15}/>
-                  <input type={showPass ? 'text' : 'password'} required minLength={6} value={newAdmin.password}
+                  <input type={showPass ? 'text' : 'password'} required minLength={8} value={newAdmin.password}
                     onChange={e => setNewAdmin({ ...newAdmin, password: e.target.value })}
-                    placeholder="Min 6 characters"
+                    placeholder="Kam se kam 8 akshar"
                     className="w-full pl-10 pr-12 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-blue-500 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/30 font-bold text-slate-700 dark:text-slate-200 text-sm transition-colors"/>
                   <button type="button" onClick={() => setShowPass(!showPass)} className="absolute right-3.5 top-3.5 text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 transition-colors">
                     {showPass ? <EyeOff size={15}/> : <Eye size={15}/>}

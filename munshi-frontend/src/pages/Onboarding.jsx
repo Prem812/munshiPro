@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Store, ShieldCheck, ArrowRight, CheckCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { getToken, setSession } from '../utils/session';
 import api from '../api/axiosConfig';
 
 const Onboarding = () => {
@@ -22,14 +23,14 @@ const Onboarding = () => {
     if (formData.newPassword !== formData.confirmPassword) {
       return toast.error("Passwords do not match!");
     }
-    if (formData.newPassword.length < 6) {
-      return toast.error("Password must be at least 6 characters long.");
+    if (formData.newPassword.length < 8) {
+      return toast.error("Password kam se kam 8 akshar ka rakhein");
     }
 
     setIsSubmitting(true);
     try {
       // Calling exact API from your users.controller.ts
-      await api.put('/users/admin/onboarding', {
+      const { data } = await api.put('/users/admin/onboarding', {
         newPassword: formData.newPassword,
         name: formData.name,
         email: formData.email,
@@ -39,13 +40,7 @@ const Onboarding = () => {
 
       toast.success("Profile setup complete! Welcome to munshiPro 🎉");
       
-      // Update local storage to avoid redirecting back to onboarding
-      const user = JSON.parse(localStorage.getItem('munshi_user'));
-      if(user) {
-        user.requiresPasswordReset = false;
-        localStorage.setItem('munshi_user', JSON.stringify(user));
-      }
-
+      setSession(getToken(), data.user);   // the rest of the app now knows the firm name, and may ask for a PIN
       navigate('/dashboard');
     } catch (error) {
       toast.error(error.response?.data?.message || "Something went wrong!");

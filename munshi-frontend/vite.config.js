@@ -1,3 +1,4 @@
+/* global process */
 import { defineConfig, loadEnv } from 'vite'
 import react            from '@vitejs/plugin-react'
 import tailwindcss      from '@tailwindcss/vite'
@@ -8,10 +9,11 @@ import { VitePWA }      from 'vite-plugin-pwa'
  * our own server. If someone ever smuggles a script into a name or note, it can neither run nor send the login token away.
  */
 const contentPolicy = (mode) => {
-  const api = new URL(loadEnv(mode, process.cwd(), 'VITE_').VITE_API_URL || 'http://localhost:3000', 'http://localhost').origin
+  const url = loadEnv(mode, process.cwd(), 'VITE_').VITE_API_URL || 'http://localhost:3000'
+  const api = url === '/' ? '' : new URL(url).origin   // "/" = same address as the page, which 'self' already covers
   const rules = {
     'default-src': "'self' file:", 'script-src': "'self' file: https://checkout.razorpay.com", 'style-src': "'self' file: 'unsafe-inline' https://fonts.googleapis.com", 'font-src': "'self' file: data: https://fonts.gstatic.com",
-    'img-src': "'self' file: data: blob: https:", 'media-src': "'self' blob:", 'worker-src': "'self' blob:", 'connect-src': `'self' ${api} ${api.replace(/^http/, 'ws')} https://*.razorpay.com`,
+    'img-src': "'self' file: data: blob: https:", 'media-src': "'self' blob:", 'worker-src': "'self' blob:", 'connect-src': `'self' ${api && `${api} ${api.replace(/^http/, 'ws')} `}https://*.razorpay.com`,
     'frame-src': 'https://*.razorpay.com', 'object-src': "'none'", 'base-uri': "'self'", 'form-action': "'self' https://*.razorpay.com",
   }
   return { name: 'content-policy', apply: 'build', transformIndexHtml: () => [{ tag: 'meta', injectTo: 'head-prepend', attrs: { 'http-equiv': 'Content-Security-Policy', content: Object.entries(rules).map(([k, v]) => `${k} ${v}`).join('; ') } }] }

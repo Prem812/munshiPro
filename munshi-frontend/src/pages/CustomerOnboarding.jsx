@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShieldCheck, Lock, User, Mail, MapPin, Building, FileText, Phone, Save, CheckCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
+import { getToken, setSession } from '../utils/session';
 import api from '../api/axiosConfig';
 
 const INDIA_STATES = [
@@ -28,7 +29,6 @@ const Field = ({ icon: Icon, label, required, children }) => (
 
 const CustomerOnboarding = () => {
   const navigate = useNavigate();
-  const user = JSON.parse(localStorage.getItem('munshi_user')) || {};
 
   const [formData, setFormData] = useState({
     name: '',
@@ -46,7 +46,7 @@ const CustomerOnboarding = () => {
   const isValid =
     formData.name.trim().length >= 2 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email) &&
-    formData.newPassword.length >= 6 &&
+    formData.newPassword.length >= 8 &&
     formData.newPassword === formData.confirmPassword &&
     formData.state !== '';
 
@@ -76,16 +76,7 @@ const CustomerOnboarding = () => {
       const res = await api.put('/users/customer/onboarding', payload);
       toast.success(res.data.message || "Account setup complete! 🎉");
 
-      const updatedUser = {
-        ...user,
-        requiresPasswordReset: false,
-        name: formData.name,
-        email: formData.email,
-        state: formData.state,
-        firmName: formData.firmName || null,
-        gstin: formData.gstin || null,
-      };
-      localStorage.setItem('munshi_user', JSON.stringify(updatedUser));
+      setSession(getToken(), res.data.user);
       navigate('/customer-dashboard');
     } catch (err) {
       toast.error(err.response?.data?.message || "Setup failed! Please try again.");
@@ -144,7 +135,7 @@ const CustomerOnboarding = () => {
           <div className="space-y-4 border-t border-slate-100 dark:border-slate-800 pt-4">
             <p className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Set New Password</p>
             <Field icon={Lock} label="New Password" required>
-              <input type="password" required value={formData.newPassword} onChange={e => setFormData({...formData, newPassword: e.target.value})} placeholder="Min. 6 characters" className="w-full pl-10 p-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-blue-500 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/30 font-medium text-slate-700 dark:text-slate-200 transition-colors" />
+              <input type="password" required value={formData.newPassword} onChange={e => setFormData({...formData, newPassword: e.target.value})} placeholder="Kam se kam 8 akshar" className="w-full pl-10 p-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-blue-500 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/30 font-medium text-slate-700 dark:text-slate-200 transition-colors" />
             </Field>
             <Field icon={Lock} label="Confirm Password" required>
               <input type="password" required value={formData.confirmPassword} onChange={e => setFormData({...formData, confirmPassword: e.target.value})} placeholder="Password dobara likhein" className={`w-full pl-10 p-3 bg-white dark:bg-slate-800 border rounded-xl outline-none focus:ring-2 font-medium text-slate-700 dark:text-slate-200 transition-colors ${

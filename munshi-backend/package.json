@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "build": "prisma generate && tsc -p tsconfig.json",
+    "build:web": "npm --prefix ../munshi-frontend ci --include=dev && node scripts/build-web.mjs",
+    "build:live": "npm ci --include=dev && npm run build && npm run build:web",
     "start": "node dist/main.js",
     "db:migrate": "node dist/scripts/migrate.js",
     "db:seed": "node dist/scripts/seed.js",
