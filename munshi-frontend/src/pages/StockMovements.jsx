@@ -13,6 +13,7 @@ import RackManager from '../components/RackManager';
 import SerialPicker from '../components/SerialPicker';
 import { placeName } from '../utils/places';
 import PurchaseForm from '../components/PurchaseForm';
+import { UNITS } from '../utils/units';
 import toast from 'react-hot-toast';
 
 // ─── Type config ──────────────────────────────────────────────────────────────
@@ -37,7 +38,6 @@ const MOVEMENT_TYPES = {
 };
 const STOCK_IN_OPTIONS  = ['PURCHASE_INWARD','RETURN_FROM_CUSTOMER','OPENING_STOCK','MANUAL_ADJUSTMENT'];
 const STOCK_OUT_OPTIONS = ['DAMAGE_WRITEOFF','SAMPLE_GIVEN','THEFT_LOSS','EXPIRY_WASTE','MANUAL_ADJUSTMENT'];
-const UNITS = ['PCS','BOX','NOS','KG','G','LTR','ML','MTR','FT','ROLL','SET','PAIR','DOZEN','PACK'];
 
 const fmt     = n => new Intl.NumberFormat('en-IN').format(Math.round(n || 0));
 const fmtDate = d => new Date(d).toLocaleString('en-IN',{ day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit' });

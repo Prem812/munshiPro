@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Send, Plus, Trash2, Search, X, History, ListTodo, CalendarClock, PackagePlus } from 'lucide-react';
+import { UNITS } from '../utils/units';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
 import { toList } from '../utils/list';
@@ -340,7 +341,7 @@ const OrderList = () => {
               <div>
                 <label className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-1 block transition-colors">Unit</label>
                 <select value={newProdForm.unit} onChange={e=>setNewProdForm({...newProdForm, unit: e.target.value})} className="w-full p-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg outline-none focus:border-blue-500 dark:focus:border-blue-400 font-medium transition-colors">
-                  <option value="PCS">Pieces (PCS)</option><option value="BOX">Box</option><option value="NOS">Numbers</option>
+                  {UNITS.map(u => <option key={u}>{u}</option>)}
                 </select>
               </div>
               <button onClick={handleQuickCreateProduct} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold flex justify-center items-center gap-2 shadow-md transition-colors mt-2">
@@ -392,4 +393,4 @@ const OrderList = () => {
     </div>
   );
 };
-export default OrderList;
+export default OrderList;

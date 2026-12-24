@@ -12,6 +12,7 @@ import Qr from '../components/Qr';
 import { pickPlan } from '../utils/places';
 import { priceBill } from '../utils/billMath';
 import { newId } from '../utils/id';
+import { factorOf, fairRate, inBoth, unitsOf } from '../utils/units';
 import SerialPicker from '../components/SerialPicker';
 import { localDate } from '../utils/date';
 import { toList } from '../utils/list';
@@ -77,10 +78,12 @@ const NO_CUSTOMER = { mobile: '', name: '', email: '', firmName: '', gstin: '', 
 const PAY_LABELS = { CASH: 'Cash', UPI: 'UPI', CARD: 'Card', BANK: 'Bank', CHEQUE: 'Cheque' };
 
 const PRODUCT_PAGE = 500;
+const NO_CARRIAGE = { Bhada: '', Loading: '', Cutting: '', site: '', vehicleNo: '' };
+const CHARGES = ['Bhada', 'Loading', 'Cutting'];
 
 /** A saved credit note in the shape InvoicePrint understands */
 const asCreditNote = (c, inv) => ({
-  ...inv, isCreditNote: true, invoiceNumber: c.number, against: inv.invoiceNumber, againstDate: inv.date, payments: [], date: c.date, discount: 0, grossTaxable: c.taxable, totalTaxable: c.taxable, totalCgst: c.cgst, totalSgst: c.sgst, totalIgst: c.igst,
+  ...inv, isCreditNote: true, invoiceNumber: c.number, against: inv.invoiceNumber, againstDate: inv.date, payments: [], date: c.date, discount: 0, chargeTotal: c.items.reduce((s, i) => s + (i.chargeAmt || 0), 0), grossTaxable: c.taxable - c.items.reduce((s, i) => s + (i.chargeAmt || 0), 0), totalTaxable: c.taxable, totalCgst: c.cgst, totalSgst: c.sgst, totalIgst: c.igst,
   roundOff: c.roundOff, grandTotal: c.total, dueReduced: c.dueReduced, refunded: c.refunded, items: c.items.map(i => ({ ...i, id: i.itemId, product: i })),
 });
 
@@ -106,6 +109,8 @@ const Billing = () => {
   const [stores, setStores] = useState([]);
   const [storeId, setStoreId] = useState(() => localStorage.getItem('munshi_store') || '');
   const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [carriage, setCarriage] = useState(NO_CARRIAGE);   // freight, loading, building site, vehicle
+  const [withCharges, setWithCharges] = useState(false);
   const [refundMode, setRefundMode] = useState('CASH');
   const [restock, setRestock] = useState(true);
   const [returnSerials, setReturnSerials] = useState({});
@@ -479,9 +484,6 @@ const Billing = () => {
       if (res.data) {
         toast.success(`Welcome back, ${res.data.name || 'Customer'}!${res.data.totalDue > 0 ? ` Purana baaki: ₹${res.data.totalDue}` : ''}`);
         setCustomer(c => c.mobile !== mobile ? c : { ...c, ...res.data, state: res.data.state || ADMIN_STATE, email: res.data.email || '', gstin: res.data.gstin || '', firmName: res.data.firmName || '', address: res.data.address || '' });
-        // Rates agreed with this customer replace the shop rate, but not a rate typed for this bill
-        const rates = res.data.rates || {};
-        setCart(c => c.map(i => { const p = products.find(x => x.id === i.productId); return rates[i.productId] && p && i.rate === Number(p.basePrice) ? { ...i, rate: Number(rates[i.productId]) } : i; }));
         if(res.data.gstin) setCustomerType('B2B');
       }
     } catch (error) { }
@@ -509,27 +511,39 @@ const Billing = () => {
 
   /** What this counter can sell: its own store's stock, without expired goods */
   const stockFor = (p) => sellableStock(p, stores.length > 1 ? storeId : '');
-  const rateFor = (p, c = customer) => Number(c.rates?.[p.id] ?? p.basePrice) || 0;
-  const cartLine = (p, qty, extra = {}) => ({ productId: p.id, name: p.name, rate: rateFor(p), gstRate: p.gstRate, hsnCode: p.hsnCode, qty, stock: stockFor(p), unit: p.unit, cost: Number(p.purchasePrice) || 0, trackSerial: !!p.trackSerial, serials: [], ...extra });
+  const rateFor = (p, unit) => fairRate(p, unit, customer);
+  // Rates agreed with this customer, or a discount on a brand, replace the shop rate, but not a rate typed for this bill
+  useEffect(() => {
+    setCart(c => c.some(i => i.auto) ? c.map(i => { const p = i.auto && products.find(x => x.id === i.productId); return p ? { ...i, rate: rateFor(p, i.unit) } : i; }) : c);
+  }, [customer.rates, customer.brandDiscounts]);
+  /** One line per product and unit. `whole` = stock in the product's own unit, `stock` = what fits in this line's unit. */
+  const inUnit = (whole, factor) => Math.floor(whole / factor * 1000 + 1e-6) / 1000;
+  const cartLine = (p, qty, { unit = p.unit, whole = stockFor(p), ...extra } = {}) => ({ key: `${p.id}|${unit}`, productId: p.id, name: p.name, rate: rateFor(p, unit), auto: extra.rate === undefined, gstRate: p.gstRate, hsnCode: p.hsnCode, qty, unit, baseUnit: p.unit, units: unitsOf(p), factor: factorOf(p, unit), whole, stock: inUnit(whole, factorOf(p, unit)), cost: (Number(p.purchasePrice) || 0) * factorOf(p, unit), trackSerial: !!p.trackSerial, serials: [], ...extra });
 
-  const addToCart = (product) => {
+  /** Stock left for this line after the same product's other line (box and loose pieces together) */
+  const roomFor = (item, list = cart) => inUnit(item.whole - list.reduce((s, i) => i.productId === item.productId && i.key !== item.key ? s + i.qty * i.factor : s, 0), item.factor);
+
+  const addToCart = (product, unit = product.unit) => {
     if (!cart.length) billId.current = null;
     const stock = stockFor(product);
     if (product.stock <= 0) return toast.error('Out of stock!');
     if (isExpired(product)) return toast.error(`${product.name} expire ho chuka hai. Naya batch aaya ho to use Stock In karein.`, { duration: 6000 });
     if (stock <= 0) return toast.error(`${product.name} is store me nahi hai`);
-    const existing = cart.find(item => item.productId === product.id);
+    const line = cartLine(product, 1, { unit }), existing = cart.find(item => item.key === line.key);
     
     // The scale reads kg; an item kept in grams needs grams
     const isGram = ['G', 'GM'].includes(product.unit);
-    const isWeightItem = product.unit === 'KG' || isGram;
+    const isWeightItem = (product.unit === 'KG' || isGram) && unit === product.unit;
     const defaultQty = (tarazuConnected && isWeightItem && liveWeight > 0) ? roundQty(isGram ? liveWeight * 1000 : liveWeight) : 1;
 
+    const room = roomFor(line);
     if (existing) {
-      if (existing.qty + defaultQty > existing.stock) return toast.error('Max stock reached!');
-      setCart(cart.map(item => item.productId === product.id ? { ...item, qty: roundQty(item.qty + defaultQty), qtyText: undefined } : item));
+      if (existing.qty + defaultQty > room) return toast.error('Max stock reached!');
+      setCart(cart.map(item => item.key === line.key ? { ...item, qty: roundQty(item.qty + defaultQty), qtyText: undefined } : item));
     } else {
-      setCart([...cart, cartLine(product, Math.min(defaultQty, stock))]);
+      if (room <= 0) return toast.error(`${product.name}: itna stock nahi bacha`);
+      if (unit !== product.unit && room < 1) return toast.error(`${product.name}: poora 1 ${unit} nahi bacha, sirf ${stock} ${product.unit} hai`);
+      setCart([...cart, { ...line, qty: Math.min(defaultQty, room) }]);
     }
     return true;
   };
@@ -571,33 +585,45 @@ const Billing = () => {
   const roundQty = (n) => Math.round(n * 1000) / 1000;
 
   // +/- buttons
-  const changeQty = (id, delta) => {
+  const changeQty = (key, delta) => {
     setCart(cart.map(item => {
-      if (item.productId !== id) return item;
+      if (item.key !== key) return item;
       const newQty = roundQty(item.qty + delta);
-      if (newQty > item.stock) { toast.error('Max stock reached!'); return item; }
+      if (newQty > roomFor(item)) { toast.error('Max stock reached!'); return item; }
       if (newQty < 0.001) return item;
       return { ...item, qty: newQty, qtyText: undefined };
     }));
   };
 
   // Typing in the box: keep the text as typed (may be empty or "0." for a moment)
-  const typeQty = (id, text) => {
+  const typeQty = (key, text) => {
     setCart(cart.map(item => {
-      if (item.productId !== id) return item;
+      if (item.key !== key) return item;
       const newQty = roundQty(Number(text) || 0);
-      if (newQty > item.stock) { toast.error('Max stock reached!'); return item; }
+      if (newQty > roomFor(item)) { toast.error('Max stock reached!'); return item; }
       return { ...item, qty: Math.max(0, newQty), qtyText: text };
     }));
   };
 
   // Leaving the box empty or at 0 goes back to 1 (or to the stock left, if less)
-  const settleQty = (id) => {
-    setCart(cart.map(item => item.productId !== id ? item
-      : { ...item, qty: item.qty > 0 ? item.qty : Math.min(1, item.stock), qtyText: undefined }));
+  const settleQty = (key) => {
+    setCart(cart.map(item => item.key !== key ? item
+      : { ...item, qty: item.qty > 0 ? item.qty : Math.min(1, roomFor(item)), qtyText: undefined }));
   };
 
-  const removeFromCart = (id) => setCart(cart.filter(item => item.productId !== id));
+  /** Box to piece and back: the count stays, the rate follows the unit */
+  const changeUnit = (key, unit) => {
+    const item = cart.find(i => i.key === key), p = products.find(x => x.id === item.productId);
+    if (!p) return;
+    const next = { ...cartLine(p, item.qty, { unit, whole: item.whole }), serials: item.serials };
+    if (cart.some(i => i.key === next.key)) return toast.error(`${item.name} ${unit} me pehle se bill me hai`);
+    const room = roomFor(next, cart.filter(i => i.key !== key));
+    if (room <= 0) return toast.error('Itna stock nahi bacha');
+    if (item.qty > room) toast.error(`Sirf ${room} ${unit} bacha hai`);
+    setCart(cart.map(i => i.key === key ? { ...next, qty: Math.min(item.qty, room) } : i));
+  };
+
+  const removeFromCart = (key) => setCart(cart.filter(item => item.key !== key));
 
   // Unregistered and composition shops may not charge GST; the server applies the same rule
   const gstMode = shopSettings.profile.gstMode ?? currentUser.gstMode ?? 'REGULAR';
@@ -606,10 +632,11 @@ const Billing = () => {
   const getSubtotals = () => {
     const isInterState = customer.state !== ADMIN_STATE;
     const lines = cart.map(i => ({ rate: Number(i.rate) || 0, quantity: i.qty, gstRate: taxOf(i.gstRate) }));
-    return { lines, isInterState, preDiscountTotal: priceBill(lines, { interState: isInterState }).grandTotal };
+    const chargeSum = Math.round(CHARGES.reduce((s, k) => s + (Number(carriage[k]) || 0), 0) * 100) / 100;
+    return { lines, isInterState, chargeSum, preDiscountTotal: priceBill(lines, { interState: isInterState, charges: chargeSum }).grandTotal };
   };
   
-  const { lines, isInterState, preDiscountTotal } = getSubtotals();
+  const { lines, isInterState, chargeSum, preDiscountTotal } = getSubtotals();
 
   useEffect(() => {
     if (preDiscountTotal > 0) fetchSuggestedCoupons(preDiscountTotal);
@@ -666,7 +693,7 @@ const Billing = () => {
 
   // Items removed after a flat discount must not push the bill below zero
   const discountAmount = Math.min(Number(appliedDiscount.amount) || 0, preDiscountTotal);
-  const bill = priceBill(lines, { interState: isInterState, discount: discountAmount, roundOff: shopSettings.roundOff });
+  const bill = priceBill(lines, { interState: isInterState, discount: discountAmount, charges: chargeSum, roundOff: shopSettings.roundOff });
   const { grossTaxable: subtotal, totalCgst: cgst, totalSgst: sgst, totalIgst: igst, grandTotal } = bill;
   const advance = Math.min(source?.advance || 0, grandTotal);           // paid earlier with a booking
   const payable = Math.round((grandTotal - advance) * 100) / 100;
@@ -674,6 +701,8 @@ const Billing = () => {
   const splitPaid = split.reduce((s, x) => s + (Number(x.amount) || 0), 0);
   const actualPaid = isSplit ? Math.round(splitPaid * 100) / 100 : isFullPayment ? payable : (paidAmount === '' ? 0 : Number(paidAmount));
   const dueAmount = Math.round((payable - actualPaid) * 100) / 100;
+
+  const owedAfter = (Number(customer.totalDue) || 0) + Math.max(0, dueAmount), overLimit = Number(customer.creditLimit) > 0 && dueAmount > 0 && owedAfter > Number(customer.creditLimit);
 
   const gstinCheck = checkGstin(customer.gstin);
   // Place of supply decides IGST or CGST+SGST, so it follows the buyer's GSTIN
@@ -684,12 +713,11 @@ const Billing = () => {
 
   // Only the owner sees cost. Discount is counted, GST is not income.
   const billCost   = cart.reduce((s, i) => s + (i.cost || 0) * i.qty, 0);
-  const lossAmount = isOwner && cart.length && cart.every(i => i.cost > 0) ? billCost - bill.totalTaxable : 0;
+  const lossAmount = isOwner && cart.length && cart.every(i => i.cost > 0) ? billCost - (bill.totalTaxable - bill.items.reduce((s, i) => s + i.chargeAmt, 0)) : 0;
 
   // Agreed rate for one customer (owner only); GST is then charged on the agreed rate
-  const changeRate = (id, text) => setCart(cart.map(i => i.productId === id ? { ...i, rate: Math.max(0, Number(text) || 0), rateText: text } : i));
-  const settleRate = (id) => setCart(cart.map(i => i.productId === id
-    ? { ...i, rate: i.rate > 0 ? i.rate : rateFor(products.find(p => p.id === id) || {}), rateText: undefined } : i));
+  const changeRate = (key, text) => setCart(cart.map(i => i.key === key ? { ...i, auto: false, rate: Math.max(0, Number(text) || 0), rateText: text } : i));
+  const settleRate = (key) => setCart(cart.map(i => { const p = i.key === key && products.find(x => x.id === i.productId); return i.key !== key ? i : { ...i, ...(i.rate > 0 || !p ? {} : { rate: rateFor(p, i.unit), auto: true }), rateText: undefined }; }));
 
   // Keyboard: F2 search, F4 scanner, F8 hold, F9 bill. The ref keeps the handler on the latest cart.
   const hotkeys = useRef({});
@@ -719,7 +747,7 @@ const Billing = () => {
     
     const newHold = {
       id: Date.now(),
-      cart, customer, customerType, source, appliedDiscount, manualDiscountInput, manualDiscountType,
+      cart, customer, customerType, source, carriage, appliedDiscount, manualDiscountInput, manualDiscountType,
       time: new Date().toLocaleTimeString()
     };
     
@@ -734,7 +762,7 @@ const Billing = () => {
     billId.current = null;
     setCart([]); setCustomer({ ...NO_CUSTOMER, state: ADMIN_STATE });
     setAppliedDiscount({ type: 'NONE', amount: 0, code: '' }); setManualDiscountInput(''); setCouponCode('');
-    setPaidAmount(''); setIsFullPayment(true); setReferenceNo(''); setSource(null);
+    setPaidAmount(''); setIsFullPayment(true); setReferenceNo(''); setSource(null); setCarriage(NO_CARRIAGE);
     setSplit([{ mode: 'CASH', amount: '' }, { mode: 'UPI', amount: '' }]);
     if (['SPLIT', 'RAZORPAY'].includes(paymentMode)) setPaymentMode('CASH');
   };
@@ -747,10 +775,11 @@ const Billing = () => {
       const short = [];
       setCart(held.cart.map(item => {
         const p = products.find(x => x.id === item.productId);
-        const stock = p ? stockFor(p) : item.stock;
+        const factor = item.factor || 1, whole = p ? stockFor(p) : item.whole ?? item.stock, stock = inUnit(whole, factor);
         if (item.qty > stock) short.push(item.name);
-        return { ...item, stock, qty: Math.min(item.qty, Math.max(0, stock)), qtyText: undefined };
+        return { ...item, key: item.key || `${item.productId}|${item.unit}`, factor, whole, stock, qty: Math.min(item.qty, Math.max(0, stock)), qtyText: undefined };
       }));
+      setCarriage(held.carriage || NO_CARRIAGE);
       if (short.length) toast.error(`Stock kam ho gaya: ${short.join(', ')}. Quantity check karein.`, { duration: 6000 });
       setCustomer(held.customer); setCustomerType(held.customerType); setSource(held.source || null);
       setAppliedDiscount(held.appliedDiscount); setManualDiscountInput(held.manualDiscountInput); setManualDiscountType(held.manualDiscountType);
@@ -781,6 +810,7 @@ const Billing = () => {
     setShowDayBook(true);
   };
 
+  const chargeList = () => CHARGES.filter(k => Number(carriage[k]) > 0).map(k => ({ name: k, amount: Number(carriage[k]) }));
   /** The cart in the shape of a server invoice: for offline bills and estimates */
   const draftInvoice = (extra) => ({
       date: new Date().toISOString(),
@@ -789,14 +819,15 @@ const Billing = () => {
       party: { mobile: customer.mobile, address: customer.address, state: customer.state, ...(customerType === 'B2B' && { gstin: customer.gstin, firmName: customer.firmName }) },
       admin: shopSettings.profile.firmName ? shopSettings.profile : currentUser,
       items: cart.map((item, k) => ({
-        id: item.productId,
+        id: item.key,
         product: { name: item.name, hsnCode: item.hsnCode, gstRate: taxOf(item.gstRate), unit: item.unit },
         gstRate: taxOf(item.gstRate),
         quantity: item.qty,
         rate: item.rate,
         serials: item.serials,
-        taxableAmt: bill.items[k].taxableAmt, cgstAmt: bill.items[k].cgstAmt, sgstAmt: bill.items[k].sgstAmt, igstAmt: bill.items[k].igstAmt, total: bill.items[k].total,
+        taxableAmt: bill.items[k].taxableAmt, cgstAmt: bill.items[k].cgstAmt, sgstAmt: bill.items[k].sgstAmt, igstAmt: bill.items[k].igstAmt, total: bill.items[k].total, chargeAmt: bill.items[k].chargeAmt,
       })),
+      charges: chargeList(), chargeTotal: bill.chargeTotal, site: carriage.site,
       grossTaxable: bill.grossTaxable, discount: bill.discount, totalTaxable: bill.totalTaxable, totalCgst: cgst, totalSgst: sgst, totalIgst: igst, roundOff: bill.roundOff, grandTotal,
       paidAmount: actualPaid + advance,
       dueAmount: dueAmount,
@@ -837,10 +868,10 @@ const Billing = () => {
     customerState: customer.state,
     storeId: stores.length > 1 && storeId ? storeId : undefined,
   });
-  const billItems = () => cart.map(item => ({ productId: item.productId, quantity: item.qty, rate: item.rate, ...(item.serials?.length && { serials: item.serials }) }));
+  const billItems = () => cart.map(item => ({ productId: item.productId, quantity: item.qty, unit: item.unit, rate: item.rate, ...(item.serials?.length && { serials: item.serials }) }));
 
   const billPayload = (extra) => ({
-    ...buyerFields(), items: billItems(),
+    ...buyerFields(), items: billItems(), charges: chargeList(), site: carriage.site || undefined,
     clientId: (billId.current ??= newId()), billDate: new Date().toISOString(),
     discount: discountAmount, couponCode: appliedDiscount.type === 'COUPON' ? appliedDiscount.code : undefined,
     quotationId: source?.quotationId, challanId: source?.challanId, bookingId: source?.bookingId,
@@ -871,8 +902,8 @@ const Billing = () => {
 
     const deductStockLocally = () => {
       const updatedProducts = products.map(p => {
-        const cartItem = cart.find(c => c.productId === p.id);
-        return cartItem ? { ...p, stock: p.stock - cartItem.qty, ...(p.sellableStock !== undefined && { sellableStock: p.sellableStock - cartItem.qty }), batches: undefined } : p;
+        const sold = roundQty(cart.reduce((s, c) => c.productId === p.id ? s + c.qty * c.factor : s, 0));
+        return sold ? { ...p, stock: roundQty(p.stock - sold), ...(p.sellableStock !== undefined && { sellableStock: roundQty(p.sellableStock - sold) }), batches: undefined } : p;
       });
       setProducts(updatedProducts);
       localStorage.setItem('munshi_products_cache', JSON.stringify(updatedProducts));
@@ -910,7 +941,7 @@ const Billing = () => {
     if (kind === 'challans' && !window.confirm('Challan banane par maal stock se abhi nikal jayega. Bill baad me banega. Banayein?')) return;
     setIsSubmitting(true);
     try {
-      const { data } = await api.post(`/${kind}`, { ...buyerFields(), items: billItems(), discount: discountAmount, clientId: (billId.current ??= newId()) });
+      const { data } = await api.post(`/${kind}`, { ...buyerFields(), items: billItems(), charges: chargeList(), site: carriage.site || undefined, vehicleNo: carriage.vehicleNo || undefined, discount: discountAmount, clientId: (billId.current ??= newId()) });
       toast.success(`${kind === 'challans' ? 'Challan' : 'Quotation'} ${data.number} save ho gaya`);
       setPrintInvoice(data); clearBill(); fetchProducts(); fetchProductLocations();
     } catch (e) { toast.error(e.isOffline ? 'Iske liye internet chahiye' : e.response?.data?.message || 'Save nahi hua'); }
@@ -927,14 +958,16 @@ const Billing = () => {
     setCart(doc.items.flatMap(i => {
       const p = products.find(x => x.id === i.productId);
       if (!p) { missing.push(i.name); return []; }
-      const stock = stockFor(p) + (challan ? Number(i.quantity) : 0);
-      return [cartLine(p, challan ? Number(i.quantity) : Math.min(Number(i.quantity), stock), { rate: Number(i.rate), stock })];
+      const unit = unitsOf(p).includes(i.unit) ? i.unit : p.unit, back = challan ? doc.items.reduce((s, x) => x.productId === p.id ? s + Number(x.quantity) * (x.factor || 1) : s, 0) : 0;
+      const line = cartLine(p, Number(i.quantity), { rate: Number(i.rate), unit, whole: stockFor(p) + back });
+      return [{ ...line, qty: Math.min(line.qty, line.stock) }];
     }));
     if (missing.length) toast.error(`Ye product ab nahi hain: ${missing.join(', ')}`);
     setCustomer({ ...NO_CUSTOMER, ...Object.fromEntries(Object.entries(doc.party).filter(([, v]) => v)), id: null });
     setCustomerType(doc.party.gstin ? 'B2B' : 'B2C');
     setManualDiscountType('FLAT'); setManualDiscountInput(doc.discount > 0 ? String(doc.discount) : '');
     setAppliedDiscount(doc.discount > 0 ? { type: 'MANUAL', amount: Number(doc.discount), code: '' } : { type: 'NONE', amount: 0, code: '' });
+    setCarriage({ ...NO_CARRIAGE, ...Object.fromEntries((doc.charges || []).filter(c => CHARGES.includes(c.name)).map(c => [c.name, String(c.amount)])), site: doc.site || '', vehicleNo: doc.vehicleNo || '' });
     setSource({ [challan ? 'challanId' : 'quotationId']: doc.id, label: `${challan ? 'Challan' : 'Quotation'} ${doc.number}` });
     billId.current = null;
   }, [location.state, products]);
@@ -996,7 +1029,7 @@ const Billing = () => {
   const searchReturnInvoice = async () => {
     try {
       const res = await api.get(`/invoices/search/${searchInvoiceNo}`);
-      setReturnInvoice(res.data); setReturnItems({}); setReturnSerials({}); setRestock(true); setRefundMode('CASH'); returnId.current = newId();
+      setReturnInvoice(res.data); setReturnItems({}); setReturnSerials({}); setRestock(true); setRefundMode('CASH'); setWithCharges(false); returnId.current = newId();
     } catch(err) { toast.error("Invoice not found!"); setReturnInvoice(null); }
   };
 
@@ -1005,7 +1038,7 @@ const Billing = () => {
     if(itemsToReturnArray.length === 0) return toast.error("Select items to return!");
 
     try {
-      const res = await api.post(`/invoices/${returnInvoice.id}/return`, { clientId: returnId.current, items: itemsToReturnArray, restock, refundMode });
+      const res = await api.post(`/invoices/${returnInvoice.id}/return`, { clientId: returnId.current, items: itemsToReturnArray, restock, refundMode, withCharges: withCharges && wholeBack });
       toast.success(res.data.message, { duration: 6000 });
       setPrintInvoice(asCreditNote(res.data.creditNote, returnInvoice));
       setShowReturnModal(false); setReturnInvoice(null);
@@ -1013,9 +1046,11 @@ const Billing = () => {
     } catch(err) { toast.error(err.response?.data?.message || "Return failed"); }
   };
 
+  // Freight stays charged unless the whole bill comes back and the shop chooses to give it back too
+  const wholeBack = !!returnInvoice && returnInvoice.items.every(i => !i.returnedQty && returnItems[i.id] === i.quantity);
   const liveRefundAmount = returnInvoice ? returnInvoice.items.reduce((sum, item) => {
     const qtyReturning = returnItems[item.id] || 0;
-    const itemUnitPriceWithGst = item.total / item.quantity;
+    const itemUnitPriceWithGst = item.total * (withCharges && wholeBack ? 1 : 1 - (item.chargeAmt || 0) / (item.taxableAmt || 1)) / item.quantity;
     return sum + (itemUnitPriceWithGst * qtyReturning);
   }, 0) : 0;
 
@@ -1205,11 +1240,13 @@ const Billing = () => {
           </div>
           <div className="p-3 space-y-2 flex-1 overflow-y-auto custom-scrollbar">
             <div className="space-y-1.5">
-              <input type="text" maxLength="10" placeholder="📱 Mobile Number *" value={customer.mobile} onChange={e => setCustomer({...customer, mobile: e.target.value.replace(/\D/g, ''), id: null, rates: undefined, bookings: undefined, totalDue: undefined})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 font-mono tracking-wider transition-colors"/>
+              <input type="text" maxLength="10" placeholder="📱 Mobile Number *" value={customer.mobile} onChange={e => setCustomer({...customer, mobile: e.target.value.replace(/\D/g, ''), id: null, rates: undefined, brandDiscounts: undefined, creditLimit: undefined, bookings: undefined, totalDue: undefined})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 font-mono tracking-wider transition-colors"/>
               <input type="text" placeholder="👤 Customer Name *" value={customer.name} onChange={e => setCustomer({...customer, name: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors"/>
               <input type="email" placeholder="✉ Email (optional)" value={customer.email} onChange={e => setCustomer({...customer, email: e.target.value})} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-400 outline-none text-xs bg-white dark:bg-slate-800 dark:text-slate-100 transition-colors"/>
               {customer.totalDue > 0 && <p className="text-[11px] font-bold px-2 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300">Purana udhaar: ₹{Number(customer.totalDue).toLocaleString('en-IN')}</p>}
               {customer.rates && Object.keys(customer.rates).length > 0 && <p className="text-[11px] font-bold px-2 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">Special rate: {Object.keys(customer.rates).length} item</p>}
+              {customer.brandDiscounts?.length > 0 && <p className="text-[11px] font-bold px-2 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">{customer.brandDiscounts.map(d => `${d.brand} -${d.percent}%`).join(', ')}</p>}
+              {overLimit && <p className="text-[11px] font-bold px-2 py-1.5 rounded-lg bg-red-600 text-white">Udhaar limit ₹{Number(customer.creditLimit).toLocaleString('en-IN')} se upar: is bill ke baad ₹{owedAfter.toLocaleString('en-IN')} baaki{!isOwner && '. Sirf malik bana sakta hai.'}</p>}
               {!source && (customer.bookings || []).map(b => (
                 <button key={b.id} onClick={() => applyBooking(b)} className="w-full text-left text-[11px] font-bold px-2 py-1.5 rounded-lg bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300">Booking: {b.productName} × {b.quantity} @ ₹{b.bookedPrice}, advance ₹{b.advanceAmount}. Bill me lagayein</button>
               ))}
@@ -1262,16 +1299,16 @@ const Billing = () => {
                     <div className="divide-y divide-slate-50 dark:divide-slate-800">
                       {filteredProducts.map(product => {
                         const locs = productLocations[product.id] || [];
-                        const inCart = cart.find(c => c.productId === product.id);
+                        const inCart = cart.filter(c => c.productId === product.id);
                         return (
                           <div key={product.id} onClick={() => { addToCart(product); setSearchTerm(''); }} className="flex items-center gap-3 px-3 py-2.5 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer transition-colors group">
                             <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 group-hover:bg-blue-100 dark:group-hover:bg-blue-900/40 flex items-center justify-center flex-shrink-0 transition-colors"><Package size={15} className="text-slate-400 dark:text-slate-500 group-hover:text-blue-500 dark:group-hover:text-blue-400"/></div>
                             <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2"><span className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{product.name}</span>{inCart && <span className="bg-blue-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full flex-shrink-0">×{inCart.qty} in cart</span>}</div>
+                              <div className="flex items-center gap-2"><span className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{product.name}</span>{inCart.length > 0 && <span className="bg-blue-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full flex-shrink-0">×{inCart.map(c => product.altUnit ? `${c.qty} ${c.unit}` : c.qty).join(' + ')} in cart</span>}</div>
                               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                                <span className="font-black text-slate-900 dark:text-slate-200 text-sm">₹{rateFor(product)}</span>{rateFor(product) !== Number(product.basePrice) && <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">special rate</span>}
+                                <span className="font-black text-slate-900 dark:text-slate-200 text-sm">₹{rateFor(product)}{product.altUnit && `/${product.unit}`}</span>{rateFor(product) !== Number(product.basePrice) && <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">special rate</span>}
                                 {product.sku && <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono bg-slate-100 dark:bg-slate-800 px-1 rounded">{product.sku}</span>}
-                                <span className={`text-[10px] font-bold ${stockFor(product) > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>{stockFor(product) > 0 ? `${stockFor(product)} in stock` : '⚠ Out of stock'}</span>
+                                <span className={`text-[10px] font-bold ${stockFor(product) > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'}`}>{stockFor(product) > 0 ? `${stockFor(product)} ${product.unit} in stock${inBoth(product, stockFor(product)) ? ` (${inBoth(product, stockFor(product))})` : ''}` : '⚠ Out of stock'}</span>
                                 <span className="text-[10px] text-blue-500 dark:text-blue-400 font-bold">{taxOf(product.gstRate)}% GST</span>
                                 {daysToExpiry(product) !== null && daysToExpiry(product) <= 30 && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">{isExpired(product) ? 'Expired' : `Expiry ${daysToExpiry(product)} din`}</span>}
                               </div>
@@ -1285,6 +1322,7 @@ const Billing = () => {
                                 </div>
                               )}
                             </div>
+                            {unitsOf(product).length > 1 && <button onClick={e => { e.stopPropagation(); addToCart(product, product.altUnit); setSearchTerm(''); }} className="flex-shrink-0 text-[11px] font-black px-2 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-600 hover:text-white">+1 {product.altUnit}<br/>₹{rateFor(product, product.altUnit)}</button>}
                             <div className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-900/30 group-hover:bg-blue-600 flex items-center justify-center flex-shrink-0 transition-colors"><Plus size={14} className="text-blue-600 dark:text-blue-400 group-hover:text-white"/></div>
                           </div>
                         );
@@ -1335,19 +1373,19 @@ const Billing = () => {
                 <div className="space-y-2">
                   {cart.map(item => {
                     const prod = products.find(p => p.id === item.productId);
-                    const { plan, short } = pickPlan(prod?.batches, item.qty, stores.length > 1 ? storeId : '');
-                    const locs = prod?.batches || [], needed = item.qty, remaining = short, canFulfill = !short;
+                    const { plan, short } = pickPlan(prod?.batches, roundQty(item.qty * item.factor), stores.length > 1 ? storeId : '');
+                    const locs = prod?.batches || [], needed = roundQty(item.qty * item.factor), remaining = short, canFulfill = !short;
 
                     return (
-                      <div key={item.productId} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5">
+                      <div key={item.key} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5">
                         <div className="flex items-start gap-2">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-slate-800 dark:text-slate-100 text-sm truncate">{item.name}</span>
                             </div>
                             <span className="text-[10px] text-slate-500 dark:text-slate-400">₹{may('canEditRate')
-                              ? <input type="number" min="0" step="any" aria-label={`${item.name} rate`} title="Rate badal sakte hain" value={item.rateText ?? item.rate} onChange={e => changeRate(item.productId, e.target.value)} onBlur={() => settleRate(item.productId)} className="w-14 bg-transparent border-b border-dashed border-slate-400 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 hide-arrows"/>
-                              : item.rate} · <span className="text-blue-600 dark:text-blue-400 font-bold">{taxOf(item.gstRate)}% GST</span></span>
+                              ? <input type="number" min="0" step="any" aria-label={`${item.name} rate`} title="Rate badal sakte hain" value={item.rateText ?? item.rate} onChange={e => changeRate(item.key, e.target.value)} onBlur={() => settleRate(item.key)} className="w-14 bg-transparent border-b border-dashed border-slate-400 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 hide-arrows"/>
+                              : item.rate}{item.units?.length > 1 && `/${item.unit}`} · <span className="text-blue-600 dark:text-blue-400 font-bold">{taxOf(item.gstRate)}% GST</span></span>
 
                             {item.trackSerial && <SerialPicker productId={item.productId} name={item.name} need={item.qty} value={item.serials} onChange={serials => setCart(c => c.map(i => i.productId === item.productId ? { ...i, serials } : i))}/>}
                             {/* 🔥 Smart fulfillment guide */}
@@ -1355,7 +1393,7 @@ const Billing = () => {
                               <div className={`mt-1.5 rounded-lg px-2 py-1.5 text-[10px] border ${canFulfill ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'}`}>
                                 <span className={`font-black flex items-center gap-1 mb-1 ${canFulfill ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
                                   <MapPin size={9}/>
-                                  {canFulfill ? `Pick ${needed} unit${needed > 1 ? 's' : ''}:` : `⚠ Short! Only ${needed - remaining} available:`}
+                                  {canFulfill ? `Pick ${needed} ${item.baseUnit || item.unit}:` : `⚠ Short! Only ${needed - remaining} available:`}
                                 </span>
                                 <div className="flex flex-wrap gap-1">
                                   {plan.map((p, i) => (
@@ -1372,14 +1410,15 @@ const Billing = () => {
                           </div>
 
                           <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-                            <button onClick={() => removeFromCart(item.productId)} className="text-red-300 hover:text-red-500 dark:text-red-400/50 dark:hover:text-red-400 transition-colors">
+                            <button onClick={() => removeFromCart(item.key)} className="text-red-300 hover:text-red-500 dark:text-red-400/50 dark:hover:text-red-400 transition-colors">
                               <Trash2 size={13}/>
                             </button>
                             <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm">
-                              <button onClick={() => changeQty(item.productId, -1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-l-lg transition-colors"><Minus size={11}/></button>
-                              <input type="number" min="0" step="any" aria-label={`${item.name} quantity`} value={item.qtyText ?? item.qty} onChange={(e) => typeQty(item.productId, e.target.value)} onBlur={() => settleQty(item.productId)} className="w-12 text-center text-xs font-black text-slate-800 dark:text-slate-100 outline-none border-none hide-arrows bg-transparent" />
-                              <button onClick={() => changeQty(item.productId, 1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-r-lg transition-colors"><Plus size={11}/></button>
+                              <button onClick={() => changeQty(item.key, -1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-l-lg transition-colors"><Minus size={11}/></button>
+                              <input type="number" min="0" step="any" aria-label={`${item.name} quantity`} value={item.qtyText ?? item.qty} onChange={(e) => typeQty(item.key, e.target.value)} onBlur={() => settleQty(item.key)} className="w-12 text-center text-xs font-black text-slate-800 dark:text-slate-100 outline-none border-none hide-arrows bg-transparent" />
+                              <button onClick={() => changeQty(item.key, 1)} className="px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-r-lg transition-colors"><Plus size={11}/></button>
                             </div>
+                            {item.units?.length > 1 && <select aria-label={`${item.name} unit`} value={item.unit} onChange={e => changeUnit(item.key, e.target.value)} className="text-[11px] font-bold rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 px-1 py-0.5">{item.units.map(u => <option key={u}>{u}</option>)}</select>}
                             <span className="font-black text-slate-800 dark:text-slate-100 text-sm">₹{(item.rate * item.qty).toFixed(0)}</span>
                           </div>
                         </div>
@@ -1393,8 +1432,8 @@ const Billing = () => {
         </div>
 
         {/* COL 3 — OFFERS + TOTALS + PAY */}
-        <div className="w-full xl:w-72 xl:flex-shrink-0 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div className="w-full xl:w-72 xl:flex-shrink-0 flex flex-col gap-3 overflow-y-auto custom-scrollbar xl:pb-16">
+          <div className="flex-shrink-0 bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
             <div className="px-3 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 flex items-center gap-2">
               <Tag size={13} className="text-indigo-100"/>
               <span className="text-white font-black text-xs uppercase tracking-wide">Offers & Discounts</span>
@@ -1442,11 +1481,21 @@ const Billing = () => {
               )}
             </div>
           </div>
-          <div className="bg-slate-800 dark:bg-slate-950 rounded-xl overflow-hidden shadow-sm">
+          <details className="flex-shrink-0 bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700" open={bill.chargeTotal > 0 || !!carriage.site || undefined}>
+            <summary className="px-3 py-2.5 cursor-pointer text-xs font-black text-slate-700 dark:text-slate-300">Bhada, loading, site</summary>
+            <div className="px-3 pb-3 space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">{CHARGES.map(k => <label key={k} className="text-[10px] font-bold text-slate-500 dark:text-slate-400">{k} ₹<input type="number" min="0" step="any" aria-label={`${k} charge`} value={carriage[k]} onChange={e => setCarriage({ ...carriage, [k]: e.target.value.replace('-', '') })} className="w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-400"/></label>)}</div>
+              <input type="text" maxLength={120} aria-label="Site" placeholder="Site / kaam ka naam (thekedar ke liye)" value={carriage.site} onChange={e => setCarriage({ ...carriage, site: e.target.value })} className="w-full px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-400"/>
+              <input type="text" maxLength={20} aria-label="Gaadi number" placeholder="Gaadi number (challan par chhapega)" value={carriage.vehicleNo} onChange={e => setCarriage({ ...carriage, vehicleNo: e.target.value.toUpperCase() })} className="w-full px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-400"/>
+              {chargeSum > 0 && gstMode === 'REGULAR' && <p className="text-[10px] text-slate-500 dark:text-slate-400">Bhade par bhi maal wala hi GST lagta hai.</p>}
+            </div>
+          </details>
+          <div className="flex-shrink-0 bg-slate-800 dark:bg-slate-950 rounded-xl overflow-hidden shadow-sm">
             <div className="px-3 py-3 space-y-1.5">
               <div className="flex justify-between text-slate-300 text-xs"><span>Subtotal</span><span>₹{subtotal.toFixed(2)}</span></div>
+              {bill.chargeTotal > 0 && <div className="flex justify-between text-slate-300 text-xs"><span>{chargeList().map(c => c.name).join(' + ')}</span><span>+₹{bill.chargeTotal.toFixed(2)}</span></div>}
               {bill.discount > 0 && <>
-                <div className="flex justify-between text-emerald-400 text-xs font-bold"><span>Discount (GST se pehle)</span><span>−₹{(subtotal - bill.totalTaxable).toFixed(2)}</span></div>
+                <div className="flex justify-between text-emerald-400 text-xs font-bold"><span>Discount (GST se pehle)</span><span>−₹{(subtotal + bill.chargeTotal - bill.totalTaxable).toFixed(2)}</span></div>
                 <div className="flex justify-between text-slate-300 text-xs"><span>Taxable</span><span>₹{bill.totalTaxable.toFixed(2)}</span></div>
               </>}
               {!isInterState ? (
@@ -1789,7 +1838,7 @@ const Billing = () => {
                         <div key={item.id} className="flex items-center justify-between py-3 border-b last:border-0 border-slate-100 dark:border-slate-700">
                           <div className="flex-1 pr-4">
                             <p className="font-bold text-sm text-slate-800 dark:text-slate-100">{item.product.name}</p>
-                            <p className="text-xs font-medium mt-1 bg-slate-100 dark:bg-slate-700 inline-block px-2 py-0.5 rounded text-slate-500 dark:text-slate-300">Bought: {item.quantity} | Returned: <span className="text-orange-600 dark:text-orange-400 font-bold">{item.returnedQty || 0}</span></p>
+                            <p className="text-xs font-medium mt-1 bg-slate-100 dark:bg-slate-700 inline-block px-2 py-0.5 rounded text-slate-500 dark:text-slate-300">Bought: {item.quantity} {item.product.unit} | Returned: <span className="text-orange-600 dark:text-orange-400 font-bold">{item.returnedQty || 0}</span></p>
                           </div>
                           {maxRet > 0 ? (
                             <div className="flex items-center gap-2">
@@ -1812,6 +1861,7 @@ const Billing = () => {
                   {liveRefundAmount > 0 && (
                     <div className="mt-4 flex flex-wrap items-center gap-4 text-sm text-slate-700 dark:text-slate-300">
                       <label className="flex items-center gap-2"><input type="checkbox" checked={restock} onChange={e => setRestock(e.target.checked)}/> Maal theek hai, stock me wapas</label>
+                      {returnInvoice.chargeTotal > 0 && <label className={`flex items-center gap-2 ${wholeBack ? '' : 'opacity-50'}`} title="Poora bill wapas hone par hi"><input type="checkbox" disabled={!wholeBack} checked={withCharges && wholeBack} onChange={e => setWithCharges(e.target.checked)}/> Bhada ₹{returnInvoice.chargeTotal} bhi lautayein</label>}
                       <label className="flex items-center gap-2">Refund <select value={refundMode} onChange={e => setRefundMode(e.target.value)} className="border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 rounded px-2 py-1">{['CASH', 'UPI', 'BANK', 'CARD'].map(m => <option key={m} value={m}>{PAY_LABELS[m]}</option>)}</select></label>
                       {returnInvoice.dueAmount > 0 && <span className="text-xs text-amber-700 dark:text-amber-400">₹{returnInvoice.dueAmount} udhaar pehle kam hoga</span>}
                     </div>

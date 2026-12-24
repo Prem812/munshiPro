@@ -12,7 +12,7 @@ import { BillingService, BillInput, billInput, invoiceInclude, invoiceView, optT
 
 const payInput = z.object({ amount: z.coerce.number().positive('Sahi amount daalein'), paymentMode: z.enum(PAY_MODES as [string, ...string[]]).default('CASH'), referenceNo: optText(80) });
 const returnInput = z.object({
-  clientId: optText(80), reason: optText(), restock: z.boolean().default(true), refundMode: z.enum(['CASH', 'UPI', 'BANK', 'CARD']).default('CASH'),
+  clientId: optText(80), reason: optText(), restock: z.boolean().default(true), withCharges: z.boolean().default(false), refundMode: z.enum(['CASH', 'UPI', 'BANK', 'CARD']).default('CASH'),
   items: z.array(z.object({ itemId: z.string(), qty: z.coerce.number().positive(), serials: z.array(z.string()).optional() })).min(1),
 });
 
@@ -28,7 +28,7 @@ export class InvoicesController {
     const where: Prisma.InvoiceWhereInput = {
       adminId: me.shopId, ...(q.customerId && { partyId: q.customerId }), ...(q.due === 'true' && { dueAmount: { gt: 0 } }), ...(q.status && { paymentStatus: q.status }),
       ...((q.dateFrom || q.dateTo) && { date: { ...(q.dateFrom && { gte: istStart(q.dateFrom) }), ...(q.dateTo && { lt: istEnd(q.dateTo) }) } }),
-      ...(s && { OR: [{ invoiceNumber: { contains: s, mode: 'insensitive' } }, { partyName: { contains: s, mode: 'insensitive' } }, { partyFirmName: { contains: s, mode: 'insensitive' } }, { party: { mobile: { contains: s } } }] }),
+      ...(s && { OR: [{ invoiceNumber: { contains: s, mode: 'insensitive' } }, { partyName: { contains: s, mode: 'insensitive' } }, { partyFirmName: { contains: s, mode: 'insensitive' } }, { party: { mobile: { contains: s } } }, { site: { contains: s, mode: 'insensitive' } }] }),
     };
     const [total, rows] = await Promise.all([this.db.invoice.count({ where }), this.db.invoice.findMany({ where, include: invoiceInclude, orderBy: [{ date: 'desc' }, { id: 'desc' }], take, skip: (Math.max(Number(q.page) || 1, 1) - 1) * take })]);
     res.setHeader('X-Total-Count', total);
@@ -48,7 +48,7 @@ export class InvoicesController {
     const from = addDays(istStart(istDate()), -Math.min(Number(days) || 90, 400));
     const [rows, first] = await Promise.all([
       this.db.$queryRaw<{ productId: string; day: string; qty: unknown; amount: unknown; cost: unknown }[]>`
-        SELECT i."productId", to_char(v.date + interval '330 minutes', 'YYYY-MM-DD') AS day, SUM(i.quantity - i."returnedQty") AS qty,
+        SELECT i."productId", to_char(v.date + interval '330 minutes', 'YYYY-MM-DD') AS day, SUM((i.quantity - i."returnedQty") * i.factor) AS qty,
                SUM(i."taxableAmt" * (i.quantity - i."returnedQty") / i.quantity) AS amount,
                SUM(i."costAmt" * (i.quantity - i."returnedQty") / i.quantity) AS cost
         FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId"
@@ -95,10 +95,11 @@ export class InvoicesController {
     const rows = await this.db.invoice.findMany({ where: { adminId: me.shopId, dueAmount: { gt: 0 } }, include: { party: true }, orderBy: { date: 'asc' } });
     const by = new Map<string, any>();
     for (const i of rows) {
-      const d = by.get(i.partyId) ?? { customerId: i.partyId, name: i.party.name, mobile: i.party.mobile, firmName: i.party.firmName, email: i.party.email, totalDue: 0, oldest: i.date, lastReminderAt: null, invoices: [] };
+      const d = by.get(i.partyId) ?? { customerId: i.partyId, name: i.party.name, mobile: i.party.mobile, firmName: i.party.firmName, email: i.party.email, creditLimit: i.party.creditLimit, totalDue: 0, overdue: 0, oldest: i.date, lastReminderAt: null, invoices: [] };
       d.totalDue = r2(d.totalDue + n(i.dueAmount));
+      if (i.dueDate && i.dueDate < new Date()) d.overdue = r2(d.overdue + n(i.dueAmount));
       if (i.lastReminderAt && (!d.lastReminderAt || i.lastReminderAt > d.lastReminderAt)) d.lastReminderAt = i.lastReminderAt;
-      d.invoices.push({ id: i.id, invoiceNumber: i.invoiceNumber, date: i.date, grandTotal: i.grandTotal, dueAmount: i.dueAmount });
+      d.invoices.push({ id: i.id, invoiceNumber: i.invoiceNumber, date: i.date, grandTotal: i.grandTotal, dueAmount: i.dueAmount, dueDate: i.dueDate, site: i.site });
       by.set(i.partyId, d);
     }
     const list = [...by.values()].map(d => ({ ...d, link: this.notify.waLink(d.mobile, this.reminders.text(me, d)) })).sort((a, b) => b.totalDue - a.totalDue);

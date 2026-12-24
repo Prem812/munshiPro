@@ -328,6 +328,7 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 | GET | `/products/public` | CUSTOMER |
 | GET | `/products/sku/:sku` | canViewInventory, canBill |
 | GET | `/products/valuation` | ADMIN |
+| POST | `/products/reprice` | ADMIN |
 | POST | `/products/variants` | canManageInventory |
 
 ## purchases
@@ -366,6 +367,8 @@ Socket.IO (server root), login token `auth: { token }` me: `joinDM`, `joinTicket
 
 | Method | Path | Kaun |
 |---|---|---|
+| GET | `/brand-discounts/:partyId` | canViewCustomers, canBill |
+| PUT | `/brand-discounts/:partyId` | ADMIN |
 | GET | `/rates/:partyId` | canViewCustomers, canBill |
 | PUT | `/rates/:partyId` | ADMIN |
 | DELETE | `/rates/:partyId/:productId` | ADMIN |

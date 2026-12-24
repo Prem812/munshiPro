@@ -73,12 +73,12 @@ export class SettingsController {
   @Get('backup/export') @Roles('ADMIN') @Header('content-type', 'application/json')
   async backup(@MeParam() me: Me, @Res({ passthrough: true }) res: Response) {
     const w = { where: { adminId: me.id } }, d = this.db;
-    const [customers, rates, stores, locations, products, batches, serials, movements, invoices, creditNotes, documents, suppliers, purchases, supplierPayments, debitNotes, expenses, coupons, orders, bookings, employees, orderList, transfers] = await Promise.all([
-      d.party.findMany(w), d.partyRate.findMany(w), d.store.findMany(w), d.location.findMany(w), d.product.findMany(w), d.stockBatch.findMany(w), d.serialNumber.findMany(w), d.stockMovement.findMany(w),
+    const [customers, rates, brandDiscounts, stores, locations, products, batches, serials, movements, invoices, creditNotes, documents, suppliers, purchases, supplierPayments, debitNotes, expenses, coupons, orders, bookings, employees, orderList, transfers] = await Promise.all([
+      d.party.findMany(w), d.partyRate.findMany(w), d.partyBrandDiscount.findMany(w), d.store.findMany(w), d.location.findMany(w), d.product.findMany(w), d.stockBatch.findMany(w), d.serialNumber.findMany(w), d.stockMovement.findMany(w),
       d.invoice.findMany({ ...w, include: { items: true, payments: true } }), d.creditNote.findMany(w), d.salesDoc.findMany(w), d.supplier.findMany(w), d.purchase.findMany({ ...w, include: { items: true } }), d.supplierPayment.findMany(w), d.debitNote.findMany(w),
       d.expense.findMany(w), d.coupon.findMany(w), d.customerOrder.findMany(w), d.booking.findMany(w), d.employee.findMany({ ...w, include: { attendance: true, salaries: true, user: { select: { name: true, mobile: true } } } }), d.orderListItem.findMany(w), d.storeTransfer.findMany(w),
     ]);
     res.setHeader('content-disposition', `attachment; filename="munshipro-backup-${istDate()}.json"`);
-    return { app: 'munshiPro', version: 1, exportedAt: new Date(), shop: { firmName: me.shop.firmName, gstin: me.shop.gstin, state: me.shop.state, mobile: me.shop.mobile }, customers, rates, stores, locations, products, batches, serials, movements, invoices, creditNotes, documents, suppliers, purchases, supplierPayments, debitNotes, expenses, coupons, orders, bookings, employees, orderList, transfers };
+    return { app: 'munshiPro', version: 1, exportedAt: new Date(), shop: { firmName: me.shop.firmName, gstin: me.shop.gstin, state: me.shop.state, mobile: me.shop.mobile }, customers, rates, brandDiscounts, stores, locations, products, batches, serials, movements, invoices, creditNotes, documents, suppliers, purchases, supplierPayments, debitNotes, expenses, coupons, orders, bookings, employees, orderList, transfers };
   }
 }

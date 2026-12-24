@@ -418,6 +418,93 @@ describe.skipIf(!DB)('server', () => {
     });
   });
 
+  describe('hardware shop', () => {
+    const find = async (id: string) => (await ok(A, 'GET', '/products')).find((p: any) => p.id === id);
+    const C = { customerMobile: '9555500001', customerName: 'Mohan Thekedar', customerState: 'Madhya Pradesh' };
+    it('bought by the box, sold by the piece, returned as a box', async () => {
+      const p = await product({ name: 'Screw 1 inch', brand: 'Hilti', purchasePrice: 0, basePrice: 1, altUnit: 'BOX', altFactor: 144, altPrice: 120 });
+      expect(p).toMatchObject({ altUnit: 'BOX', altFactor: 144, altPrice: 120 });
+      const s = await ok(A, 'POST', '/purchases/suppliers', { name: 'Fastener House', mobile: '9444400001', state: 'Madhya Pradesh' });
+      // 5 boxes at 100 with 50 freight: 720 pieces that cost 550
+      const b = await ok(A, 'POST', '/purchases', { invoiceNumber: 'H-1', supplierId: s.id, charges: 50, items: [{ productId: p.id, unit: 'BOX', quantity: 5, rate: 100, gstRate: 18 }] });
+      const v = await find(p.id); expect(v).toMatchObject({ stock: 720, purchasePrice: 0.6944 }); expect(v.batches[0].cost).toBe(0.7639);
+      expect((await ok(A, 'GET', '/purchases')).find((x: any) => x.id === b.id)).toMatchObject({ charges: 50, taxableAmount: 550, cgst: 49.5, totalAmount: 649, items: [{ unit: 'BOX', factor: 144, quantity: 5 }] });
+
+      const { invoice: i } = await ok(A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 2, unit: 'BOX' }, { productId: p.id, quantity: 20 }]));
+      expect(i.items.map((x: any) => [x.unit, x.quantity, x.rate, x.taxableAmt])).toEqual([['BOX', 2, 120, 240], ['PCS', 20, 1, 20]]);
+      expect(await stockOf(p.id)).toBe(720 - 288 - 20); expect(i.items[0].costAmt).toBe(220);
+      await no(400, A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 3, unit: 'BOX', }, { productId: p.id, quantity: 1, unit: 'KG' }]));
+      expect(await no(400, A, 'POST', '/invoices', bill([{ productId: p.id, quantity: 3, unit: 'BOX' }]))).toMatch(/412/);
+      await ok(A, 'POST', `/invoices/${i.id}/return`, { items: [{ itemId: i.items[0].id, qty: 1 }] }); expect(await stockOf(p.id)).toBe(412 + 144);
+      const sold = (await ok(A, 'GET', '/invoices/sales-history')).rows.filter((r: any) => r.productId === p.id); expect(sold.reduce((t: number, r: any) => t + r.qty, 0)).toBe(164);
+
+      const row = (await ok(A, 'GET', '/purchases')).find((x: any) => x.id === b.id).items[0];
+      const dn = await ok(A, 'POST', `/purchases/${b.id}/return`, { items: [{ itemId: row.id, qty: 1 }] }); expect(dn.debitNote.total).toBe(118); expect(await stockOf(p.id)).toBe(412);
+      await no(400, A, 'PUT', `/products/${p.id}`, { altUnit: 'BOX' }); await no(400, A, 'PUT', `/products/${p.id}`, { altUnit: 'PCS', altFactor: 2 });
+      expect(await ok(A, 'PUT', `/products/${p.id}`, { name: 'Screw 1 in' })).toMatchObject({ altUnit: 'BOX', altFactor: 144 });
+      expect(await ok(A, 'PUT', `/products/${p.id}`, { altUnit: '' })).toMatchObject({ altUnit: null, altFactor: null });
+    });
+    it('pipe by the foot out of a length; a purchase can be undone', async () => {
+      const p = await product({ name: 'CPVC pipe 1in', unit: 'FT', basePrice: 30, altUnit: 'LENGTH', altFactor: 9.84 });
+      const s = (await ok(A, 'GET', '/purchases/suppliers'))[0];
+      const b = await ok(A, 'POST', '/purchases', { invoiceNumber: 'H-2', supplierId: s.id, items: [{ productId: p.id, unit: 'LENGTH', quantity: 7, rate: 200, gstRate: 18 }] });
+      expect(await stockOf(p.id)).toBe(68.88);
+      const { invoice: i } = await ok(A, 'POST', '/invoices', bill([{ productId: p.id, unit: 'LENGTH', quantity: 3 }])); expect(i.items[0].rate).toBe(295.2);
+      for (let k = 0; k < 3; k++) await ok(A, 'POST', `/invoices/${i.id}/return`, { items: [{ itemId: i.items[0].id, qty: 1 }] });
+      expect(await stockOf(p.id)).toBe(68.88);
+      await ok(A, 'DELETE', `/purchases/${b.id}`); expect(await stockOf(p.id)).toBe(0);
+    });
+    it('freight and site on the bill, GST at the rate of the goods, kept when goods come back', async () => {
+      const c = await product({ name: 'Cement', basePrice: 300, gstRate: 18, hsnCode: '2523', unit: 'BAG', stock: 100 }), s = await product({ name: 'Sand', basePrice: 100, gstRate: 5, hsnCode: '2505', unit: 'BAG', stock: 100 });
+      const items = [{ productId: c.id, quantity: 10 }, { productId: s.id, quantity: 10 }], charges = [{ name: 'Bhada', amount: 300 }, { name: 'Loading', amount: 100 }];
+      const { invoice: i } = await ok(A, 'POST', '/invoices', bill(items, { ...C, charges, site: 'Verma ji ka makaan' }));
+      // 3000 + 300 at 18%, 1000 + 100 at 5%
+      expect(i).toMatchObject({ grossTaxable: 4000, chargeTotal: 400, totalTaxable: 4400, totalCgst: 324.5, totalSgst: 324.5, grandTotal: 5049, site: 'Verma ji ka makaan', charges });
+      expect((await ok(A, 'GET', '/invoices?search=verma')).map((x: any) => x.id)).toEqual([i.id]);
+      const all = i.items.map((x: any) => ({ itemId: x.id, qty: 10 }));
+      expect((await ok(A, 'POST', `/invoices/${i.id}/return`, { items: all })).refundAmount).toBe(5049 - 459);   // 400 freight + 59 GST stay
+      const j = (await ok(A, 'POST', '/invoices', bill(items, { ...C, charges }))).invoice;
+      const back = j.items.map((x: any) => ({ itemId: x.id, qty: 10 }));
+      await no(400, A, 'POST', `/invoices/${j.id}/return`, { items: back.slice(1), withCharges: true });
+      expect((await ok(A, 'POST', `/invoices/${j.id}/return`, { items: back, withCharges: true })).refundAmount).toBe(5049);
+      await no(400, A, 'POST', '/invoices', bill([{ productId: c.id, quantity: 1, rate: 0 }], { charges }));
+      const q = await ok(A, 'POST', '/quotations', { ...C, items, charges, site: 'Plot 4' }); expect(q).toMatchObject({ grandTotal: 5049, charges, site: 'Plot 4' });
+      const g = (await ok(A, 'POST', '/invoices', bill(items, { ...C, customerGstin: '23AAPFU0939F1Z3', customerFirmName: 'Mohan Infra', customerAddress: 'Indore 452001', charges, discount: 504.9 }))).invoice;
+      const e = (await ok(A, 'POST', `/gst-return/e-invoice/${g.id}`)).json[0];
+      for (const x of e.ItemList) { expect(Math.abs(x.UnitPrice * x.Qty - x.TotAmt)).toBeLessThan(0.02); expect(Math.abs(x.TotAmt - x.Discount - x.AssAmt)).toBeLessThan(0.02); }
+      expect(e.ItemList[0].TotAmt).toBeCloseTo(3300, 0); expect(e.ItemList[0].Discount).toBeCloseTo(330, 0);
+    });
+    it('contractor: brand discount, agreed rate first, udhaar limit and last date', async () => {
+      const a = await product({ name: 'Emulsion 20L', brand: 'Asian Paints', basePrice: 1000, stock: 50, altUnit: 'CARTON', altFactor: 2, altPrice: 1900 }), o = await product({ name: 'Putty', brand: 'Birla', basePrice: 500, stock: 50 });
+      const party = (await ok(A, 'GET', '/customers/admin/all')).find((x: any) => x.mobile === C.customerMobile);
+      await ok(A, 'PUT', `/brand-discounts/${party.id}`, { brand: 'asian paints', percent: 10 }); await ok(A, 'PUT', `/brand-discounts/${party.id}`, { brand: 'ASIAN PAINTS', percent: 15 });
+      expect((await ok(A, 'GET', `/customers/search?mobile=${C.customerMobile}`)).brandDiscounts).toEqual([{ brand: 'asian paints', percent: 15 }]);
+      const lines = [{ productId: a.id, quantity: 1 }, { productId: a.id, quantity: 1, unit: 'CARTON' }, { productId: o.id, quantity: 1 }];
+      expect((await ok(A, 'POST', '/invoices', bill(lines, C))).invoice.items.map((x: any) => x.rate)).toEqual([850, 1615, 500]);
+      await ok(A, 'PUT', `/rates/${party.id}`, { productId: a.id, rate: 800 });
+      expect((await ok(A, 'POST', '/invoices', bill(lines, C))).invoice.items.map((x: any) => x.rate)).toEqual([800, 1600, 500]);
+      await no(404, B, 'PUT', `/brand-discounts/${party.id}`, { brand: 'Birla', percent: 50 });
+
+      await ok(A, 'POST', '/employees', { name: 'Counter', mobile: '9555500009', password: 'count1234', baseSalary: 10000, joinDate: day(0), permissions: { canBill: true, canViewCustomers: true } });
+      const W = (await call('', 'POST', '/auth/login', { mobile: '9555500009', password: 'count1234' }, { 'x-forwarded-for': '10.9.9.9' })).d.access_token;
+      await no(403, W, 'PUT', `/customers/admin/${party.id}`, { creditLimit: 999999 }); await no(403, W, 'POST', '/products/reprice', { brand: 'Birla', percent: 5 });
+      await ok(A, 'PUT', `/customers/admin/${party.id}`, { creditLimit: 1000, creditDays: 15 }); await ok(W, 'PUT', `/customers/admin/${party.id}`, { name: 'Mohan Thekedar', creditLimit: 1000 });
+      const udhaar = bill([{ productId: o.id, quantity: 1 }], { ...C, fullPayment: false });
+      const u = (await ok(W, 'POST', '/invoices', udhaar)).invoice; expect(new Date(new Date(u.dueDate).getTime() + 330 * 60000).toISOString().slice(0, 10)).toBe(day(15));
+      expect(await no(403, W, 'POST', '/invoices', udhaar)).toMatch(/limit/); await ok(W, 'POST', '/invoices', { ...udhaar, fullPayment: true }); await ok(A, 'POST', '/invoices', udhaar);
+      await sql.query(`UPDATE "Invoice" SET "dueDate" = now() - interval '1 day' WHERE id = $1`, [u.id]);
+      expect((await ok(A, 'GET', '/customers/admin/all')).find((x: any) => x.id === party.id)).toMatchObject({ overdue: 590, totalDue: 1180 });
+    });
+    it('a new price list moves a whole brand', async () => {
+      const x = await product({ name: 'Tap A', brand: 'Jaquar', basePrice: 1000, altUnit: 'BOX', altFactor: 10, altPrice: 9000 }), y = await product({ name: 'Washer', brand: 'jaquar', basePrice: 0.4, purchasePrice: 0.5 });
+      const r = { brand: 'Jaquar', percent: 5, roundTo: 5 }, seen = await ok(A, 'POST', '/products/reprice', r);
+      expect(seen).toMatchObject({ count: 2, products: [{ old: 1000, price: 1050.85, altPrice: 9449.15 }, { price: 0.42, belowCost: true }] });   // 1240 and 11150 with GST
+      expect((await find(x.id)).basePrice).toBe(1000);
+      await ok(A, 'POST', '/products/reprice', { ...r, preview: false }); expect((await find(x.id)).basePrice).toBe(1050.85); expect((await find(y.id)).basePrice).toBe(0.42);
+      await no(400, A, 'POST', '/products/reprice', { percent: 5 }); await no(404, B, 'POST', '/products/reprice', r);
+    });
+  });
+
   it('books are consistent after everything above', async () => {
     const q = async (s: string) => (await sql.query(s)).rows;
     expect(await q(`SELECT p.name FROM "Product" p LEFT JOIN (SELECT "productId", SUM(quantity) q FROM "StockBatch" GROUP BY 1) b ON b."productId" = p.id WHERE p.stock <> COALESCE(b.q, 0)`)).toEqual([]);

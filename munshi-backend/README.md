@@ -14,7 +14,7 @@ npm run db:seed          # super admin aur plans. "npm run db:seed -- --demo" ek
 npm start                # http://localhost:3000/health
 ```
 
-Demo dukaan: `9999999999` / `demo1234`. Asli server par `--demo` na chalayein.
+Demo dukaan: `9999999999` / `demo1234`, demo hardware dukaan: `9999999998` / `demo1234`. Asli server par `--demo` na chalayein.
 
 Code badalte waqt do terminal: `npm run dev` (compile karta rehta hai) aur `node --watch dist/main.js`.
 

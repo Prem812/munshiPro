@@ -3,7 +3,7 @@ import { Prisma, User } from '@prisma/client';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ewayLimit, gstMode, IN_RETURN, setOff, stateCode, taxedOnMrp } from '../common/gst.js';
-import { n, r2, sum } from '../common/num.js';
+import { n, r2, r3, sum } from '../common/num.js';
 import { fyRange, fyStart, indianDate, istEnd, istMonth, istStart, istDate, thisMonth } from '../common/time.js';
 import { Feature, Me, MeParam, Roles, Zod } from '../core/http.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -15,7 +15,7 @@ const B2CL_LIMIT = 100000;
 type Inv = Prisma.InvoiceGetPayload<{ include: { items: true; party: true } }>;
 type Note = Prisma.CreditNoteGetPayload<{ include: { invoice: true } }>;
 
-const UQC: Record<string, string> = { PCS: 'PCS', KG: 'KGS', G: 'GMS', GM: 'GMS', LTR: 'LTR', L: 'LTR', ML: 'MLT', MTR: 'MTR', M: 'MTR', BOX: 'BOX', PKT: 'PAC', PACK: 'PAC', DOZEN: 'DOZ', DOZ: 'DOZ', SET: 'SET', PAIR: 'PRS', BAG: 'BAG', BTL: 'BTL', BOTTLE: 'BTL', TON: 'TON', QTL: 'QTL', ROLL: 'ROL', UNIT: 'UNT' };
+const UQC: Record<string, string> = { PCS: 'PCS', KG: 'KGS', G: 'GMS', GM: 'GMS', LTR: 'LTR', L: 'LTR', ML: 'MLT', MTR: 'MTR', M: 'MTR', BOX: 'BOX', PKT: 'PAC', PACK: 'PAC', DOZEN: 'DOZ', DOZ: 'DOZ', SET: 'SET', PAIR: 'PRS', BAG: 'BAG', BTL: 'BTL', BOTTLE: 'BTL', TON: 'TON', QTL: 'QTL', ROLL: 'ROL', UNIT: 'UNT', NOS: 'NOS', SQFT: 'SQF', SQM: 'SQM', BUNDLE: 'BDL', CARTON: 'CTN', CAN: 'CAN', DRUM: 'DRM', TUBE: 'TUB', GROSS: 'GRS', CBM: 'CBM', CM: 'CMS' };
 export const uqc = (u: string) => UQC[u.toUpperCase()] ?? 'OTH';
 
 @Controller('gst-return')
@@ -70,7 +70,7 @@ export class GstController {
     const badHsn = lines.filter(i => !/^\d{4,8}$/.test(i.hsnCode || '') || i.hsnCode!.length % 2 || i.hsnCode!.length < digits);
     say('ERROR', `GSTIN wale bill me HSN code nahi hai ya ${digits} digit se kam hai. Portal file wapas kar dega.`, names(badHsn.filter(i => i.b2b)));
     say('WARN', `HSN code nahi hai ya ${digits} digit se kam hai (bina GSTIN wale bill).`, names(badHsn.filter(i => !i.b2b)));
-    say('WARN', 'Is GST rate ka slab ab aam taur par nahi hai (0, 5, 18, 40 aur 0.25, 3). CA se rate pakka karein.', names(lines.filter(i => ![0, 0.25, 1.5, 3, 5, 18, 40].includes(n(i.gstRate)))));
+    say('WARN', 'Is GST rate ka slab ab aam taur par nahi hai (0, 5, 18, 40 aur 0.25, 3). CA se rate pakka karein.', names(lines.filter(i => ![0, 0.25, 1.5, 3, 5, 18, 40].includes(n(i.gstRate)) && !(n(i.gstRate) === 12 && /^(690[14]|6815)/.test(i.hsnCode || '')))));   // bricks kept their 12%
     say('ERROR', 'Pan masala, cigarette, tambaku par 1 Feb 2026 se GST chhapi MRP par lagta hai (rule 31D). Ye app bikri ke daam par lagata hai, isliye in bill ka tax CA se theek karwayein.', names(lines.filter(i => taxedOnMrp(i.hsnCode))));
     if (big) say('WARN', '₹5 crore se zyada turnover par GSTIN wale bill ka e-invoice (IRN) zaroori hai.', inv.filter(i => i.partyGstin && !i.irn && i.docType !== 'BILL_OF_SUPPLY').map(i => i.invoiceNumber));
     const late = await this.db.creditNote.findMany({ where: { adminId: me.shopId, gstAdjust: false, date: { gte: istMonth(m)[0], lt: istMonth(m)[1] } }, select: { number: true } });
@@ -239,6 +239,8 @@ export class GstController {
   }
   private pin = (a?: string | null) => Number(a?.match(/\b[1-9]\d{5}\b/)?.[0] ?? 0);
   /** What the portal would reject, said before the upload */
+  /** Part of the full value left after the bill's discount */
+  private keep(i: { grossTaxable: unknown; chargeTotal: unknown; totalTaxable: unknown }) { const full = n(i.grossTaxable) + n(i.chargeTotal); return full > 0 ? n(i.totalTaxable) / full || 1 : 1; }
   private missing(s: User, i: Inv) {
     const out: string[] = [];
     if (!s.gstin) out.push('Dukaan ka GSTIN');
@@ -266,9 +268,9 @@ export class GstController {
       SellerDtls: this.party(s.gstin, s.firmName || s.name || '', s.address, s.state, { Ph: s.mobile }),
       BuyerDtls: this.party(i.partyGstin, i.partyFirmName || i.partyName, i.partyAddress, i.partyState, { Pos: stateCode(i.partyState) || i.partyGstin.slice(0, 2) }),
       ItemList: i.items.map((x, k) => {
-        const gross = r2(n(x.rate) * n(x.quantity));
+        const gross = r2(n(x.rate) * n(x.quantity) + n(x.chargeAmt) / this.keep(i));   // freight is part of the price, so the unit price carries it
         return {
-          SlNo: String(k + 1), PrdDesc: x.name.slice(0, 300), IsServc: x.hsnCode?.startsWith('99') ? 'Y' : 'N', HsnCd: x.hsnCode, Qty: n(x.quantity), Unit: uqc(x.unit), UnitPrice: n(x.rate), TotAmt: gross, Discount: r2(gross - n(x.taxableAmt)), AssAmt: n(x.taxableAmt),
+          SlNo: String(k + 1), PrdDesc: x.name.slice(0, 300), IsServc: x.hsnCode?.startsWith('99') ? 'Y' : 'N', HsnCd: x.hsnCode, Qty: n(x.quantity), Unit: uqc(x.unit), UnitPrice: n(x.chargeAmt) > 0 ? r3(gross / n(x.quantity)) : n(x.rate), TotAmt: gross, Discount: r2(gross - n(x.taxableAmt)), AssAmt: n(x.taxableAmt),
           GstRt: n(x.gstRate), IgstAmt: n(x.igstAmt), CgstAmt: n(x.cgstAmt), SgstAmt: n(x.sgstAmt), TotItemVal: n(x.total),
         };
       }),

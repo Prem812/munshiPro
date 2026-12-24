@@ -8,5 +8,6 @@ const round = (v: number, d: number) => {
   return s * Number(Math.round(Number(`${Math.abs(v).toFixed(8)}e${d}`)) + `e-${d}`);
 };
 export const r2 = (v: number) => round(v, 2);
+export const r4 = (v: number) => round(v, 4);
 export const r3 = (v: number) => round(v, 3);
 export const sum = <T>(a: T[], f: (x: T) => unknown) => a.reduce((s, x) => s + n(f(x)), 0);

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, Product, StockBatch } from '@prisma/client';
-import { n, r2, r3 } from '../common/num.js';
+import { n, r3, r4 } from '../common/num.js';
 import { dateOnly, istDate } from '../common/time.js';
 import type { Tx } from '../core/prisma.service.js';
 
@@ -71,7 +71,7 @@ export class StockService {
     // One line per rack, so the history of each rack adds up to what lies there
     for (const locationId of new Set(out.map(a => a.locationId))) {
       const here = out.filter(a => a.locationId === locationId), q = r3(here.reduce((s, a) => s + a.qty, 0));
-      await this.record(tx, product, -q, locationId, [...new Set(here.map(a => a.batchNo).filter(Boolean))].join(', '), r2(here.reduce((s, a) => s + a.cost * a.qty, 0) / q), o);
+      await this.record(tx, product, -q, locationId, [...new Set(here.map(a => a.batchNo).filter(Boolean))].join(', '), r4(here.reduce((s, a) => s + a.cost * a.qty, 0) / q), o);
     }
     return out;
   }
@@ -86,7 +86,7 @@ export class StockService {
       const last = o.storeId ? null : await tx.stockBatch.findFirst({ where: { productId: product.id, location: { isActive: true } }, orderBy: { receivedAt: 'desc' } });
       locationId = last?.locationId ?? (await this.defaultLocation(tx, product.adminId, o.storeId)).id;
     }
-    const cost = r2(o.cost ?? n(product.purchasePrice));
+    const cost = r4(o.cost ?? n(product.purchasePrice));
     const same = { productId: product.id, locationId, batchNo: o.batchNo?.trim() || '', expiryDate: o.expiryDate ? dateOnly(o.expiryDate) : null, cost, mrp: o.mrp ?? null };
     const found = await tx.stockBatch.findFirst({ where: same });
     const batch = found

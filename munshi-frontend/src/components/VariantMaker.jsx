@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/axiosConfig';
+import { UNITS } from '../utils/units';
 import { GST_RATES } from '../utils/gst';
 
 const parts = (s) => [...new Set(s.split(',').map(x => x.trim()).filter(Boolean))];
@@ -38,9 +39,10 @@ const VariantMaker = ({ onClose, onSaved }) => {
         <div className="p-4 flex justify-between border-b border-slate-200 dark:border-slate-800"><h2 className="font-bold text-lg">Size / colour wale product</h2><button onClick={onClose} aria-label="Band karein"><X/></button></div>
         <div className="p-4 overflow-y-auto space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3"><div className="col-span-2">{field('name', 'Product ka naam')}</div>{field('brand', 'Brand')}{field('hsnCode', 'HSN')}{field('purchasePrice', 'Kharid daam', 'number')}{field('basePrice', 'Sale rate, bina GST', 'number')}
-            <label className="text-xs font-bold text-slate-500 dark:text-slate-400">GST<select value={base.gstRate} onChange={e => setBase({ ...base, gstRate: e.target.value })} className={box}>{GST_RATES.map(r => <option key={r} value={String(r)}>{r}%</option>)}</select></label>{field('minQuantity', 'Min stock (har ek)', 'number')}</div>
+            <label className="text-xs font-bold text-slate-500 dark:text-slate-400">GST<select value={base.gstRate} onChange={e => setBase({ ...base, gstRate: e.target.value })} className={box}>{GST_RATES.map(r => <option key={r} value={String(r)}>{r}%</option>)}</select></label>{field('minQuantity', 'Min stock (har ek)', 'number')}
+            <label className="text-xs font-bold text-slate-500 dark:text-slate-400">Unit<select aria-label="Unit" value={base.unit} onChange={e => setBase({ ...base, unit: e.target.value })} className={box}>{UNITS.map(u => <option key={u}>{u}</option>)}</select></label></div>
           <div className="grid md:grid-cols-2 gap-3">
-            <label className="text-xs font-bold text-slate-500 dark:text-slate-400">Size, comma se alag<input aria-label="Sizes" value={sizes} onChange={e => setSizes(e.target.value)} placeholder="S, M, L, XL" className={box}/></label>
+            <label className="text-xs font-bold text-slate-500 dark:text-slate-400">Size, comma se alag<input aria-label="Sizes" value={sizes} onChange={e => setSizes(e.target.value)} placeholder="S, M, L ya 1/2 inch, 3/4 inch" className={box}/></label>
             <label className="text-xs font-bold text-slate-500 dark:text-slate-400">Colour, comma se alag<input aria-label="Colours" value={colours} onChange={e => setColours(e.target.value)} placeholder="Red, Blue" className={box}/></label>
           </div>
           {list.length > 0 && <table className="w-full text-sm"><thead className="text-left text-xs text-slate-500 dark:text-slate-400"><tr><th className="py-1">Variant</th><th>Stock</th><th>Alag rate</th><th>SKU</th></tr></thead><tbody>

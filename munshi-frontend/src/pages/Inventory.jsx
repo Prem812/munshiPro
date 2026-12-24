@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
+import { Percent,
   Package, Plus, Edit, Trash2, Search, X, MapPin, ListPlus, Filter,
   History, ChevronLeft, ChevronRight, LayoutGrid, LayoutList, Eye,
   Tag, AlertTriangle, CheckCircle, XCircle, TrendingDown, Barcode,
@@ -16,6 +16,9 @@ import { daysToExpiry, META_KEYS, readStockMeta } from '../utils/stockMeta';
 import * as XLSX from 'xlsx';
 import VariantMaker from '../components/VariantMaker';
 import { getUser } from '../utils/session';
+import { inBoth, UNITS } from '../utils/units';
+import { HARDWARE_HSN } from '../utils/hardware';
+import Reprice from '../components/Reprice';
 
 // ── Tiny EAN barcode SVG renderer ────────────────────────────────────────────
 function EanBarcode({ value = '', width = 180, height = 60 }) {
@@ -77,11 +80,12 @@ const Inventory = () => {
   const searchInputRef = useRef(null);
 
   const initialFormState = {
-    name:'', brand:'', sku:'', hsnCode:'', unit:'PCS',
+    name:'', brand:'', category:'', sku:'', hsnCode:'', unit:'PCS', altUnit:'', altFactor:'', altPrice:'',
     purchasePrice:'', basePrice:'', gstRate:'18',
     minQuantity:'0', maxQuantity:'0', trackSerial:false
   };
   const [serialText, setSerialText] = useState('');
+  const [showReprice, setShowReprice] = useState(false);
   const [showVariants, setShowVariants] = useState(false);
   const me = getUser();
   const canEdit = me.role !== 'EMPLOYEE' || !!me.permissions?.canManageInventory;
@@ -145,7 +149,7 @@ const Inventory = () => {
   const handleEditClick = (product) => {
     setEditingId(product.id);
     setFormData({
-      name: product.name, brand: product.brand||'', sku: product.sku||'',
+      name: product.name, brand: product.brand||'', category: product.category||'', altUnit: product.altUnit||'', altFactor: product.altFactor||'', altPrice: product.altPrice||'', sku: product.sku||'',
       hsnCode: product.hsnCode||'', unit: product.unit,
       purchasePrice: product.purchasePrice||'', basePrice: product.basePrice||'',
       gstRate: String(product.gstRate ?? '18'), minQuantity: product.minQuantity||'0',
@@ -181,6 +185,7 @@ const Inventory = () => {
         ...formData,
         purchasePrice: Number(formData.purchasePrice),
         basePrice: Number(formData.basePrice),
+        altFactor: Number(formData.altFactor) || undefined, altPrice: Number(formData.altPrice) || undefined,
         gstRate: Number(formData.gstRate),
         stock: validLocs.reduce((s, l) => s + Number(l.quantity), 0),
         minQuantity: Number(formData.minQuantity),
@@ -198,9 +203,9 @@ const Inventory = () => {
 
   const handleExport = () => {
     const data = products.map(p => ({
-      'Product Name': p.name, 'Brand': p.brand||'', 'SKU': p.sku||'',
+      'Product Name': p.name, 'Brand': p.brand||'', 'Category': p.category||'', 'SKU': p.sku||'',
       'HSN Code': p.hsnCode||'', 'Unit': p.unit, 'Purchase Price': p.purchasePrice,
-      'Base Price': p.basePrice, 'GST %': p.gstRate, 'Total Stock': p.stock,
+      'Base Price': p.basePrice, 'Bada Unit': p.altUnit||'', '1 Bade Unit me': p.altFactor||'', 'Bade Unit ka Rate': p.altPrice||'', 'GST %': p.gstRate, 'Total Stock': p.stock,
       'Min Stock': p.minQuantity, 'Expiry Date': readStockMeta(p).expiry, 'Batch No': readStockMeta(p).batch, 'MRP': readStockMeta(p).mrp ?? '',
     }));
     const ws = XLSX.utils.json_to_sheet(data);
@@ -218,9 +223,10 @@ const Inventory = () => {
         const wb = XLSX.read(evt.target.result, { type:'binary' });
         const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
         const formatted = data.map(r => ({
-          name: r['Product Name'], brand: r['Brand'], sku: r['SKU'],
+          name: r['Product Name'], brand: r['Brand'], category: r['Category'], sku: r['SKU'],
           hsnCode: r['HSN Code'], unit: r['Unit']||'PCS',
           purchasePrice: r['Purchase Price']||0, basePrice: r['Base Price']||0,
+          altUnit: r['Bada Unit'] ? String(r['Bada Unit']).trim().toUpperCase() : undefined, altFactor: Number(r['1 Bade Unit me']) || undefined, altPrice: Number(r['Bade Unit ka Rate']) || undefined,
           gstRate: Number(r['GST %'] ?? 18), stock: r['Total Stock']||0, minQuantity: r['Min Stock']||0, maxQuantity:0
         })).filter(r => r.name);
         if (!formatted.length) { toast.error('Empty or wrong format'); return; }
@@ -292,6 +298,7 @@ const Inventory = () => {
           <button onClick={handleExport} className="bg-slate-700 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
             <Download size={15}/> Export
           </button>
+          {me.role === 'ADMIN' && <button onClick={() => setShowReprice(true)} className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm"><Percent size={15}/> Brand ka rate</button>}
           {canEdit && <button onClick={() => setShowVariants(true)} className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm"><Layers size={15}/> Size / colour</button>}
           <button onClick={() => { setSerialText(''); setEditingId(null); setMeta({}); setFinalPrice(null); setFormData(initialFormState); setLocations([{isExisting:false,locationId:'',name:'',description:'',quantity:''}]); setAdditionalDetails([{key:'',value:''}]); setIsModalOpen(true); }} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 text-sm transition-colors shadow-sm">
             <Plus size={16}/> Add Product
@@ -418,7 +425,7 @@ const Inventory = () => {
                       <div className="flex justify-between items-center mb-1">
                         <span className="text-[9px] text-slate-400 dark:text-slate-500 font-medium uppercase tracking-wide transition-colors">Stock</span>
                         <span className={`text-xs font-black transition-colors ${isOut ? 'text-red-600 dark:text-red-400' : isLow ? 'text-amber-600 dark:text-amber-400' : 'text-slate-800 dark:text-slate-200'}`}>
-                          {product.stock} {product.unit}
+                          {product.stock} {product.unit}{inBoth(product, product.stock) && <span className="block text-[10px] font-normal">{inBoth(product, product.stock)}</span>}
                         </span>
                       </div>
                       {(product.maxQuantity||0) > 0 && (
@@ -491,7 +498,7 @@ const Inventory = () => {
                     </td>
                     <td className="px-4 py-3 text-center">
                       <StockBadge product={product}/><ExpiryBadge product={product}/>
-                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-1 transition-colors">{product.stock} {product.unit}</p>
+                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-1 transition-colors">{product.stock} {product.unit}{inBoth(product, product.stock) && ` (${inBoth(product, product.stock)})`}</p>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
@@ -549,6 +556,7 @@ const Inventory = () => {
           </div>
         </div>
       )}
+      {showReprice && <Reprice products={products} onClose={() => setShowReprice(false)} onDone={() => { setShowReprice(false); fetchProducts(); }}/>}
       {showVariants && <VariantMaker onClose={() => setShowVariants(false)} onSaved={() => { setShowVariants(false); fetchProducts(); }}/>}
       {previewProd && (
         <div className="fixed inset-0 z-50 flex">
@@ -604,7 +612,7 @@ const Inventory = () => {
                   {[
                     { label:'SKU',      value: previewProd.sku      || '—' },
                     { label:'HSN Code', value: previewProd.hsnCode   || '—' },
-                    { label:'Unit',     value: previewProd.unit      || '—' },
+                    { label:'Unit',     value: previewProd.altUnit ? `1 ${previewProd.altUnit} = ${previewProd.altFactor} ${previewProd.unit}` : previewProd.unit || '—' },
                     { label:'GST Rate', value: `${previewProd.gstRate}%` },
                   ].map(item => (
                     <div key={item.label} className="bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3 py-2.5 border border-slate-100 dark:border-slate-800 transition-colors">
@@ -749,21 +757,28 @@ const Inventory = () => {
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">Brand</label>
                     <input type="text" value={formData.brand} onChange={e => setFormData({...formData, brand:e.target.value})} className={ic} placeholder="e.g. Havells"/>
                   </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Category</label>
+                    <input type="text" aria-label="Category" list="category-hints" value={formData.category} onChange={e => setFormData({...formData, category:e.target.value})} className={ic} placeholder="Plumbing, Paint, Fasteners…"/>
+                    <datalist id="category-hints">{[...new Set(products.map(p => p.category).filter(Boolean))].map(c => <option key={c} value={c}/>)}</datalist>
+                  </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">SKU</label>
                     <input type="text" value={formData.sku} onChange={e => setFormData({...formData, sku:e.target.value})} className={ic}/>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">HSN Code</label>
-                    <input type="text" value={formData.hsnCode} onChange={e => setFormData({...formData, hsnCode:e.target.value})} className={ic}/>
+                    <input type="text" value={formData.hsnCode} onChange={e => { const h = HARDWARE_HSN.find(x => x[1] === e.target.value); setFormData({...formData, hsnCode:e.target.value, ...(h && !editingId && { gstRate: String(h[2]) })}); }} list="hsn-hints" aria-label="HSN Code" placeholder="Code ya cheez ka naam" className={ic}/>
+                    <datalist id="hsn-hints">{HARDWARE_HSN.map(([n, h, g]) => <option key={h} value={h}>{n} · {g}%</option>)}</datalist>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{HARDWARE_HSN.find(x => x[1] === String(formData.hsnCode).slice(0, 4))?.[0] || ''}</p>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">Purchase Price *</label>
-                    <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} required value={formData.purchasePrice} onChange={e => setFormData({...formData, purchasePrice:e.target.value})} className={ic}/>
+                    <input type="number" min="0" step="any" aria-label="Purchase price" onWheel={disableWheel} onKeyDown={blockNeg} required value={formData.purchasePrice} onChange={e => setFormData({...formData, purchasePrice:e.target.value})} className={ic}/>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">Base Price *</label>
-                    <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} required value={formData.basePrice} onChange={e => { setFinalPrice(null); setFormData({...formData, basePrice:e.target.value}); }} className={ic}/>
+                    <input type="number" min="0" step="any" aria-label="Base price" onWheel={disableWheel} onKeyDown={blockNeg} required value={formData.basePrice} onChange={e => { setFinalPrice(null); setFormData({...formData, basePrice:e.target.value}); }} className={ic}/>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 transition-colors">GST Rate *</label>
@@ -825,7 +840,7 @@ const Inventory = () => {
                       )}
                     </div>
                     <div className="w-full md:w-28"><label className="block text-xs font-semibold text-amber-900 dark:text-amber-400 mb-1 transition-colors">Qty *</label>
-                      <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} required value={loc.quantity} onChange={e => { const nl=[...locations]; nl[idx].quantity=e.target.value; setLocations(nl); }} className="w-full p-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-amber-300 dark:border-amber-700/50 rounded outline-none transition-colors"/>
+                      <input type="number" min="0" step="any" onWheel={disableWheel} onKeyDown={blockNeg} required value={loc.quantity} onChange={e => { const nl=[...locations]; nl[idx].quantity=e.target.value; setLocations(nl); }} className="w-full p-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-amber-300 dark:border-amber-700/50 rounded outline-none transition-colors"/>
                     </div>
                     {locations.length > 1 && (
                       <button type="button" onClick={() => setLocations(locations.filter((_,i) => i!==idx))} className="p-2.5 text-red-500 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/50 rounded hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"><Trash2 size={16}/></button>
@@ -836,24 +851,35 @@ const Inventory = () => {
                   <div className="flex gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 transition-colors">Min Qty Alert</label>
-                      <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} value={formData.minQuantity} onChange={e => setFormData({...formData, minQuantity:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm transition-colors"/>
+                      <input type="number" min="0" step="any" onWheel={disableWheel} onKeyDown={blockNeg} value={formData.minQuantity} onChange={e => setFormData({...formData, minQuantity:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm transition-colors"/>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 transition-colors">Max Capacity</label>
-                      <input type="number" min="0" onWheel={disableWheel} onKeyDown={blockNeg} value={formData.maxQuantity} onChange={e => setFormData({...formData, maxQuantity:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm transition-colors"/>
+                      <input type="number" min="0" step="any" onWheel={disableWheel} onKeyDown={blockNeg} value={formData.maxQuantity} onChange={e => setFormData({...formData, maxQuantity:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm transition-colors"/>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 transition-colors">Unit</label>
-                      <select value={formData.unit} onChange={e => setFormData({...formData, unit:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm outline-none transition-colors">
-                        {[...new Set(['PCS','NOS','KG','G','LTR','ML','BOX','PACK','DOZEN','PAIR','MTR','FT','ROLL','SET', formData.unit])].filter(Boolean).map(u => <option key={u}>{u}</option>)}
+                      <select aria-label="Unit" value={formData.unit} onChange={e => setFormData({...formData, unit:e.target.value})} className="w-24 p-1.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded text-sm outline-none transition-colors">
+                        {[...new Set([...UNITS, formData.unit])].filter(Boolean).map(u => <option key={u}>{u}</option>)}
                       </select>
                     </div>
                   </div>
                   <div className="text-right">
                     <span className="text-sm font-medium text-amber-800 dark:text-amber-500 transition-colors">Total Stock: </span>
-                    <span className="text-2xl font-black text-amber-700 dark:text-amber-400 transition-colors">{locations.reduce((s,l)=>s+Number(l.quantity||0),0)}</span>
+                    <span className="text-2xl font-black text-amber-700 dark:text-amber-400 transition-colors">{Math.round(locations.reduce((s,l)=>s+Number(l.quantity||0),0)*1000)/1000} {formData.unit}</span>
                   </div>
                 </div>
+                {!formData.trackSerial && <div className="mt-3 pt-3 border-t border-amber-200 dark:border-amber-800/50 text-sm text-slate-700 dark:text-slate-200">
+                  <p className="font-bold mb-2">Bada unit <span className="font-normal text-xs text-slate-500 dark:text-slate-400">(box, bundle ya poori length me bhi aata ya bikta ho to)</span></p>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <label className="text-xs font-medium">1<select aria-label="Bada unit" value={formData.altUnit} onChange={e => setFormData({...formData, altUnit:e.target.value, ...(!e.target.value && { altFactor:'', altPrice:'' })})} className="ml-2 p-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded text-sm"><option value="">Nahi hai</option>{[...new Set([...UNITS, formData.altUnit])].filter(u => u && u !== formData.unit).map(u => <option key={u}>{u}</option>)}</select></label>
+                    {formData.altUnit && <>
+                      <label className="text-xs font-medium">= <input type="number" min="0" step="any" required aria-label="Kitne chhote unit" onWheel={disableWheel} onKeyDown={blockNeg} value={formData.altFactor} onChange={e => setFormData({...formData, altFactor:e.target.value})} className="w-24 mx-1 p-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded text-sm"/> {formData.unit}</label>
+                      <label className="text-xs font-medium">1 {formData.altUnit} ka rate, bina GST <input type="number" min="0" step="any" aria-label="Bade unit ka rate" onWheel={disableWheel} onKeyDown={blockNeg} placeholder={Number(formData.altFactor) > 0 ? String(Math.round(Number(formData.basePrice || 0) * formData.altFactor * 100) / 100) : ''} value={formData.altPrice} onChange={e => setFormData({...formData, altPrice:e.target.value})} className="w-28 ml-1 p-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded text-sm"/></label>
+                    </>}
+                  </div>
+                  {formData.altUnit && <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">Stock, min qty aur upar ke daam {formData.unit} me likhein. {formData.altUnit} ka rate khaali chhodein to hisaab se lagega.</p>}
+                </div>}
               </div>
               <div className="bg-indigo-50 dark:bg-indigo-900/10 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800/50">
                 <h3 className="text-md font-bold text-indigo-900 dark:text-indigo-300 mb-3">Expiry aur order ki jaankari (optional)</h3>

@@ -119,6 +119,10 @@ model Party {
   gstin     String?
   state     String?
   address   String?
+  /// Most this customer may owe; empty = no limit. Staff cannot go over it.
+  creditLimit Decimal? @db.Decimal(14, 2)
+  /// Udhaar is to be paid within so many days
+  creditDays  Int?
   userId    String?
   user      User?    @relation("PartyLogin", fields: [userId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
@@ -126,12 +130,26 @@ model Party {
 
   invoices  Invoice[]
   rates     PartyRate[]
+  brandDiscounts PartyBrandDiscount[]
   loyalty   Loyalty?
   orders    CustomerOrder[]
   bookings  Booking[]
 
   @@unique([adminId, mobile])
   @@index([userId])
+}
+
+/// "15% off on all Asian Paints" for a contractor. Follows the price list by itself.
+model PartyBrandDiscount {
+  id      String  @id @default(uuid())
+  adminId String
+  partyId String
+  party   Party   @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  brand   String
+  percent Decimal @db.Decimal(5, 2)
+
+  @@unique([partyId, brand])
+  @@index([adminId])
 }
 
 model PartyRate {
@@ -188,7 +206,12 @@ model Product {
   barcode        String?
   hsnCode        String?
   unit           String    @default("PCS")
-  purchasePrice  Decimal   @default(0) @db.Decimal(14, 2)
+  /// Second unit: 1 altUnit = altFactor of `unit`, e.g. BOX of 100 PCS. altPrice empty = basePrice x altFactor
+  altUnit        String?
+  altFactor      Decimal?  @db.Decimal(14, 4)
+  altPrice       Decimal?  @db.Decimal(14, 2)
+  /// Four places: a screw out of a box costs less than a paisa-exact price can say
+  purchasePrice  Decimal   @default(0) @db.Decimal(14, 4)
   basePrice      Decimal   @default(0) @db.Decimal(14, 2)
   gstRate        Decimal   @default(18) @db.Decimal(5, 2)
   minQuantity    Decimal   @default(0) @db.Decimal(14, 3)
@@ -229,7 +252,7 @@ model StockBatch {
   batchNo    String    @default("")
   expiryDate DateTime? @db.Date
   mrp        Decimal?  @db.Decimal(14, 2)
-  cost       Decimal   @default(0) @db.Decimal(14, 2)
+  cost       Decimal   @default(0) @db.Decimal(14, 4)
   quantity   Decimal   @default(0) @db.Decimal(14, 3)
   receivedAt DateTime  @default(now())
 
@@ -274,7 +297,7 @@ model StockMovement {
   direction   String // IN | OUT
   qty         Decimal  @db.Decimal(14, 3)
   newStock    Decimal  @db.Decimal(14, 3)
-  unitCost    Decimal? @db.Decimal(14, 2)
+  unitCost    Decimal? @db.Decimal(14, 4)
   reason      String?
   referenceNo String?
   userId      String?
@@ -356,6 +379,8 @@ model Purchase {
   supplier      Supplier       @relation(fields: [supplierId], references: [id])
   invoiceNumber String
   date          DateTime       @default(now())
+  /// Freight charged by the supplier, before GST. Spread over the goods and counted in their cost.
+  charges       Decimal @default(0) @db.Decimal(14, 2)
   taxableAmount Decimal        @default(0) @db.Decimal(14, 2)
   cgst          Decimal        @default(0) @db.Decimal(14, 2)
   sgst          Decimal        @default(0) @db.Decimal(14, 2)
@@ -378,6 +403,8 @@ model PurchaseItem {
   product     Product   @relation(fields: [productId], references: [id])
   quantity    Decimal   @db.Decimal(14, 3)
   returnedQty Decimal   @default(0) @db.Decimal(14, 3)
+  unit        String?
+  factor      Decimal   @default(1) @db.Decimal(14, 4)
   rate        Decimal   @db.Decimal(14, 2)
   gstRate     Decimal   @default(0) @db.Decimal(5, 2)
   batchNo     String?
@@ -442,7 +469,14 @@ model Invoice {
   partyGstin     String?
   partyState     String?
   partyAddress   String?
+  /// Building site or job the goods went to
+  site           String?
+  /// Last day to pay the udhaar
+  dueDate        DateTime?
   isInterState   Boolean   @default(false)
+  /// Freight, loading, cutting: [{ name, amount }] before GST. Part of the value of the goods (s.15), so already inside every line's taxable value.
+  charges        Json      @default("[]")
+  chargeTotal    Decimal   @default(0) @db.Decimal(14, 2)
   grossTaxable   Decimal   @db.Decimal(14, 2)
   /// What the customer saves, GST included. Already removed from every line's taxable value.
   discount       Decimal   @default(0) @db.Decimal(14, 2)
@@ -493,7 +527,11 @@ model InvoiceItem {
   gstRate      Decimal  @db.Decimal(5, 2)
   quantity     Decimal  @db.Decimal(14, 3)
   returnedQty  Decimal  @default(0) @db.Decimal(14, 3)
+  /// quantity x factor = stock taken; 100 when `unit` is a box of 100
+  factor       Decimal  @default(1) @db.Decimal(14, 4)
   rate         Decimal  @db.Decimal(14, 2)
+  /// This line's share of the freight, inside taxableAmt
+  chargeAmt    Decimal  @default(0) @db.Decimal(14, 2)
   taxableAmt   Decimal  @db.Decimal(14, 2)
   cgstAmt      Decimal  @db.Decimal(14, 2)
   sgstAmt      Decimal  @db.Decimal(14, 2)

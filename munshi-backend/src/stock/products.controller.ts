@@ -16,11 +16,19 @@ const text = z.preprocess(v => (v === null || v === undefined || v === '' ? unde
 const location = z.object({ isExisting: z.boolean().optional(), locationId: text, name: text, description: text, quantity: num.default(0) });
 const product = z.object({
   name: z.string().trim().min(1, 'Naam zaroori hai').max(200), brand: text, category: text, sku: text, barcode: text, hsnCode: text,
-  unit: z.string().trim().max(20).default('PCS'), purchasePrice: num.default(0), basePrice: num.default(0), gstRate: num.max(100).default(18),
+  unit: z.string().trim().max(20).default('PCS'), altUnit: text, altFactor: num.optional(), altPrice: num.optional(), purchasePrice: num.default(0), basePrice: num.default(0), gstRate: num.max(100).default(18),
   minQuantity: num.default(0), maxQuantity: num.default(0), stock: num.optional(), additionalInfo: z.record(z.string(), z.any()).optional(),
   locations: z.array(location).max(50).optional(), trackSerial: z.boolean().optional(), serials: z.array(z.string().trim().min(1).max(60)).max(5000).optional(),
 });
 type ProductInput = z.infer<typeof product>;
+/** Second unit of a product; empty = it has only one */
+const second = (b: Partial<ProductInput>, unit: string) => {
+  if (!b.altUnit) return { altUnit: null, altFactor: null, altPrice: null };
+  if (b.altUnit === unit) throw new BadRequestException('Dono unit alag hone chahiye');
+  if (!(b.altFactor! > 0)) throw new BadRequestException(`1 ${b.altUnit} me kitne ${unit} hain, likhein`);
+  if (b.trackSerial) throw new BadRequestException('Serial/IMEI wale product me do unit nahi ho sakte');
+  return { altUnit: b.altUnit, altFactor: b.altFactor!, altPrice: b.altPrice || null };
+};
 const move = z.object({
   type: z.string().max(40), qty: z.coerce.number().positive('Quantity 0 se zyada honi chahiye'), locationId: text, referenceNo: text, batchNo: text, reason: text,
   unitCost: num.optional(), expiryDate: text, mrp: num.optional(), batchId: text, serials: z.array(z.string().trim().min(1).max(60)).optional(),
@@ -157,7 +165,7 @@ export class ProductsController {
   private async create(tx: Tx, me: Me, b: ProductInput, type: string) {
     const { stock, locations, additionalInfo, serials, ...rest } = b;
     const info = splitInfo(additionalInfo);
-    const p = await tx.product.create({ data: { ...rest, barcode: rest.barcode ?? ean13(), adminId: me.shopId, additionalInfo: info.rest } });
+    const p = await tx.product.create({ data: { ...rest, ...second(b, rest.unit), barcode: rest.barcode ?? ean13(), adminId: me.shopId, additionalInfo: info.rest } });
     const places = locations?.length ? locations : n(stock) > 0 ? [{ quantity: n(stock) } as z.infer<typeof location>] : [];
     for (const l of places) {
       const locationId = await this.place(tx, me.shopId, l);
@@ -202,6 +210,22 @@ export class ProductsController {
     return { successCount: b.products.length - errors.length, errorCount: errors.length, errors: errors.slice(0, 100) };
   }
 
+  /** New price list from a company: every price of a brand or category moves together. `preview` only shows what would happen. */
+  @Post('reprice') @Roles('ADMIN')
+  async reprice(@MeParam() me: Me, @Body(new Zod(z.object({ brand: text, category: text, percent: z.coerce.number().min(-90).max(500), roundTo: z.coerce.number().min(0).max(100).default(0), preview: z.boolean().default(true) }))) b: { brand?: string; category?: string; percent: number; roundTo: number; preview: boolean }) {
+    if (!b.brand && !b.category) throw new BadRequestException('Brand ya category chunein');
+    const same = (v?: string) => v && { equals: v, mode: 'insensitive' as const };
+    return this.db.atomic(async tx => {
+      const rows = await tx.product.findMany({ where: { adminId: me.shopId, isActive: true, basePrice: { gt: 0 }, ...(b.brand && { brand: same(b.brand) || undefined }), ...(b.category && { category: same(b.category) || undefined }) }, orderBy: { name: 'asc' } });
+      if (!rows.length) throw new NotFoundException('Is brand/category me koi product nahi mila');
+      // Rounded on what the customer pays, GST included. Cheap things are left exact, or a 40 paise washer would cost a rupee.
+      const move = (price: number, gst: number) => { const to = price * (1 + b.percent / 100), full = to * (1 + gst / 100); return r2(b.roundTo > 0 && full >= b.roundTo * 10 ? Math.round(full / b.roundTo) * b.roundTo / (1 + gst / 100) : to); };
+      const out = rows.map(p => { const gst = taxRate(me.shop, n(p.gstRate)); return { id: p.id, name: p.name, unit: p.unit, old: n(p.basePrice), price: move(n(p.basePrice), gst), altUnit: p.altUnit, oldAlt: p.altPrice === null ? null : n(p.altPrice), altPrice: p.altPrice === null ? null : move(n(p.altPrice), gst), belowCost: n(p.purchasePrice) > 0 && move(n(p.basePrice), gst) < n(p.purchasePrice) }; });
+      if (!b.preview) for (const x of out) await tx.product.update({ where: { id: x.id }, data: { basePrice: x.price, altPrice: x.altPrice } });
+      return { count: out.length, products: out, message: b.preview ? `${out.length} product ka daam badlega` : `${out.length} product ka daam badal gaya` };
+    });
+  }
+
   /** One product per size/colour, each with its own stock and barcode */
   @Post('variants') @Perm('canManageInventory')
   async variants(@MeParam() me: Me, @Body(new Zod(z.object({
@@ -229,7 +253,7 @@ export class ProductsController {
       const info = additionalInfo && splitInfo(additionalInfo);
       const blank = Object.fromEntries((['brand', 'category', 'sku', 'hsnCode'] as const).filter(k => k in b && b[k] === undefined).map(k => [k, null]));
       const hidden = !can(me, 'canManagePurchases');   // the form of someone who cannot see cost must not reset it
-      await tx.product.update({ where: { id }, data: { ...rest, ...blank, ...(hidden && { purchasePrice: undefined }), ...(info && { additionalInfo: info.rest }) } });
+      await tx.product.update({ where: { id }, data: { ...rest, ...blank, ...('altUnit' in b && second({ trackSerial: p.trackSerial, ...b }, rest.unit ?? p.unit)), ...(hidden && { purchasePrice: undefined }), ...(info && { additionalInfo: info.rest }) } });
       Object.assign(p, await tx.product.findUniqueOrThrow({ where: { id } }));
 
       if (locations) {

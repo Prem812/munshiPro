@@ -206,11 +206,12 @@ const Purchases = () => {
                   {viewBill.items.map(item => (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                       <td className="p-3 font-bold text-slate-700 dark:text-slate-200 transition-colors">{item.product?.name || 'Unknown Item'}{(item.locationName || item.batchNo || item.expiryDate || item.returnedQty > 0) && <p className="text-xs font-normal text-slate-500 dark:text-slate-400">{[item.locationName && `Jagah: ${item.locationName}`, item.batchNo && `Batch ${item.batchNo}`, item.expiryDate && `Exp ${item.expiryDate.slice(0, 10)}`, item.returnedQty > 0 && `${item.returnedQty} wapas`].filter(Boolean).join(' · ')}</p>}</td>
-                      <td className="p-3 text-center text-slate-800 dark:text-slate-300 transition-colors">{item.quantity}</td>
+                      <td className="p-3 text-center text-slate-800 dark:text-slate-300 transition-colors">{item.quantity} {item.unit || item.product?.unit}</td>
                       <td className="p-3 text-right text-slate-800 dark:text-slate-300 transition-colors">₹{item.rate.toFixed(2)}</td>
                       <td className="p-3 text-right font-bold text-emerald-600 dark:text-emerald-400 transition-colors">₹{item.total.toFixed(2)}</td>
                     </tr>
                   ))}
+                  {viewBill.charges > 0 && <tr><td className="p-3 text-slate-600 dark:text-slate-300" colSpan={3}>Bhada / loading (bina GST)</td><td className="p-3 text-right font-bold text-slate-700 dark:text-slate-200">₹{viewBill.charges.toFixed(2)}</td></tr>}
                 </tbody>
               </table>
               <div className="mt-4 text-right">

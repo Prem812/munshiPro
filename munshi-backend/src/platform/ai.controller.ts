@@ -52,7 +52,7 @@ export class AiController {
   }
 
   private sold(shopId: string, days: number) {
-    return this.db.$queryRaw<{ productId: string; qty: unknown }[]>`SELECT i."productId", SUM(i.quantity - i."returnedQty") AS qty FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId" WHERE v."adminId" = ${shopId} AND v.date >= ${addDays(new Date(), -days)} GROUP BY 1`;
+    return this.db.$queryRaw<{ productId: string; qty: unknown }[]>`SELECT i."productId", SUM((i.quantity - i."returnedQty") * i.factor) AS qty FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId" WHERE v."adminId" = ${shopId} AND v.date >= ${addDays(new Date(), -days)} GROUP BY 1`;
   }
   @Get('predictions') @Roles('ADMIN') @Feature('canUseAI')
   async predictions(@MeParam() me: Me) {

@@ -35,7 +35,21 @@ const isBill = (inv) => !inv.isEstimate && !inv.kind && !inv.isCreditNote;
 const docName = (inv) => inv.isCreditNote ? 'Credit note' : inv.kind === 'QT' ? 'Quotation' : inv.kind === 'DC' ? 'Challan' : inv.isEstimate ? 'Estimate' : 'Bill';
 const footNote = (inv) => inv.isCreditNote && inv.gstAdjust === false ? 'Purane bill ka credit note: GST return me tax kam nahi hota.' : inv.kind === 'QT' ? `Ye quotation hai, tax invoice nahi.${inv.validUntil ? ` ${new Date(inv.validUntil).toLocaleDateString('en-IN')} tak valid.` : ''}` : inv.kind === 'DC' ? 'Ye bill nahi hai. Bill baad me diya jayega.' : null;
 // Old bills have no gross value saved: their discount was taken off after tax
-const beforeTax = (inv) => inv.grossTaxable > 0 && inv.discount > 0 ? Math.round((inv.grossTaxable - inv.totalTaxable) * 100) / 100 : 0;
+const beforeTax = (inv) => inv.grossTaxable > 0 && inv.discount > 0 ? r2(inv.grossTaxable + (inv.chargeTotal || 0) - inv.totalTaxable) : 0;
+const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+/** Freight sits inside each line's taxable value; on paper it gets a row of its own, so quantity x rate still reads right */
+const paperLines = (inv) => {
+  const cut = (i, k) => i.chargeAmt > 0 && i.taxableAmt > 0 ? r2((i[k] || 0) * i.chargeAmt / i.taxableAmt) : 0;
+  const taxes = ['cgstAmt', 'sgstAmt', 'igstAmt'], freight = { taxable: 0, tax: 0 };
+  const items = (inv.items || []).map(i => {
+    const off = Object.fromEntries(taxes.map(k => [k, cut(i, k)])), tax = r2(taxes.reduce((s, k) => s + off[k], 0)), ch = i.chargeAmt || 0;
+    freight.taxable = r2(freight.taxable + ch); freight.tax = r2(freight.tax + tax);
+    return { ...i, taxableAmt: r2((i.taxableAmt || 0) - ch), ...Object.fromEntries(taxes.map(k => [k, r2((i[k] || 0) - off[k])])), total: r2(i.total - ch - tax) };
+  });
+  return { items, freight: freight.taxable > 0 ? { ...freight, total: r2(freight.taxable + freight.tax), name: (inv.charges || []).map(c => c.name).join(' + ') || 'Bhada' } : null };
+};
+const unitOf = (i) => i.unit || i.product?.unit || '';
+const dueBy = (inv) => isBill(inv) && inv.dueAmount > 0 && inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-IN') : null;
 const batchLine = (i) => [...(i.batches || []).map(b => [b.batchNo && `Batch ${b.batchNo}`, b.expiryDate && `Exp ${b.expiryDate.split('-').reverse().join('/')}`].filter(Boolean).join(' ')), i.serials?.length && `S/N: ${i.serials.join(', ')}`].filter(Boolean).join(' · ');
 
 const whatsappLink = (inv, shop) => {
@@ -45,10 +59,11 @@ const whatsappLink = (inv, shop) => {
     `*${shop.firmName || 'munshiPro'}*`,
     `${docName(inv)}${inv.invoiceNumber === 'SYNC-PENDING' ? '' : ` No: ${inv.invoiceNumber}`}`,
     `Date: ${new Date(inv.date).toLocaleDateString('en-IN')}`, '',
-    ...(inv.items || []).map(i => `${i.product?.name} x ${i.quantity} = ₹${money(i.total)}`), '',
+    ...(inv.site ? [`Site: ${inv.site}`, ''] : []),
+    ...paperLines(inv).items.map(i => `${i.product?.name} x ${i.quantity} ${unitOf(i)} = ₹${money(i.total)}`), ...(paperLines(inv).freight ? [`${paperLines(inv).freight.name} = ₹${money(paperLines(inv).freight.total)}`] : []), '',
     ...(inv.discount > 0 ? [`Discount: ₹${money(inv.discount)}`] : []),
     `*Total: ₹${money(inv.grandTotal)}*`,
-    ...(isBill(inv) && inv.dueAmount > 0 ? [`Baaki: ₹${money(inv.dueAmount)}`] : []),
+    ...(isBill(inv) && inv.dueAmount > 0 ? [`Baaki: ₹${money(inv.dueAmount)}${dueBy(inv) ? ` (${dueBy(inv)} tak)` : ''}`] : []),
     '', 'Dhanyavaad!',
   ];
   return `https://wa.me/91${mobile}?text=${encodeURIComponent(lines.join('\n'))}`;
@@ -64,6 +79,7 @@ const received = (inv) => Object.entries((inv.payments || []).filter(p => p.amou
 const Notes = ({ inv, sign = '' }) => <>{inv.dueReduced > 0 && <Row label="Udhaar me kam" value={`${sign}${money(inv.dueReduced)}`}/>}{inv.refunded > 0 && <Row bold label="Refund" value={`${sign}${money(inv.refunded)}`}/>}</>;
 
 const Thermal = ({ inv, shop }) => {
+  const { items, freight } = paperLines(inv);
   const line = <div style={{ borderTop: '1px dashed #000', margin: '4px 0' }}/>;
   return (
     <div className="font-mono" style={{ color: '#000', background: '#fff', fontSize: 11, lineHeight: 1.3 }}>
@@ -83,23 +99,27 @@ const Thermal = ({ inv, shop }) => {
       <div>Customer: {inv.party?.firmName || inv.partyName}</div>
       {inv.party?.mobile && <div>Ph: {inv.party.mobile}</div>}
       {inv.party?.gstin && <div>GSTIN: {inv.party.gstin}</div>}
+      {inv.site && <div>Site: {inv.site}</div>}
+      {inv.vehicleNo && <div>Gaadi: {inv.vehicleNo}</div>}
       {inv.party?.address && (inv.party.gstin || inv.totalTaxable >= 50000) && <div>{inv.party.address}</div>}
       {!noTax(inv) && (inv.totalIgst > 0 || inv.party?.gstin || inv.totalTaxable >= 50000) && <div>Place of supply: {inv.party?.state || shop.state} ({stateCode(inv.party?.state || shop.state)})</div>}
       {line}
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr style={{ borderBottom: '1px solid #000' }}><th style={{ textAlign: 'left' }}>Item</th><th>Qty</th><th style={{ textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
-          {(inv.items || []).map(i => (
+          {items.map(i => (
             <tr key={i.id} style={{ verticalAlign: 'top' }}>
-              <td style={{ padding: '2px 4px 2px 0' }}>{i.product?.name}<br/><span style={{ fontSize: 9 }}>{i.product?.hsnCode ? `HSN ${i.product.hsnCode} · ` : ''}₹{i.rate}{!noTax(inv) && Number(i.gstRate ?? i.product?.gstRate) > 0 && ' + GST'}{batchLine(i) && <><br/>{batchLine(i)}</>}</span></td>
-              <td style={{ textAlign: 'center' }}>{i.quantity}</td>
+              <td style={{ padding: '2px 4px 2px 0' }}>{i.product?.name}<br/><span style={{ fontSize: 9 }}>{i.product?.hsnCode ? `HSN ${i.product.hsnCode} · ` : ''}₹{i.rate}/{unitOf(i)}{!noTax(inv) && Number(i.gstRate ?? i.product?.gstRate) > 0 && ' + GST'}{batchLine(i) && <><br/>{batchLine(i)}</>}</span></td>
+              <td style={{ textAlign: 'center' }}>{i.quantity} {unitOf(i)}</td>
               <td style={{ textAlign: 'right' }}>{money(i.total)}</td>
             </tr>
           ))}
+          {freight && <tr><td>{freight.name}</td><td/><td style={{ textAlign: 'right' }}>{money(freight.total)}</td></tr>}
         </tbody>
       </table>
       {line}
       <Row label="Subtotal" value={`₹${money(inv.grossTaxable || inv.totalTaxable)}`}/>
+      {freight && (inv.charges?.length ? inv.charges : [{ name: freight.name, amount: freight.taxable }]).map(c => <Row key={c.name} label={c.name} value={`₹${money(c.amount)}`}/>)}
       {beforeTax(inv) > 0 && <><Row label="Discount" value={`- ₹${money(beforeTax(inv))}`}/><Row label="Taxable" value={`₹${money(inv.totalTaxable)}`}/></>}
       {hsnSummary(inv.items).filter(h => h.rate > 0).reduce((rates, h) => {
         const r = rates.find(x => x.rate === h.rate);
@@ -114,7 +134,7 @@ const Thermal = ({ inv, shop }) => {
       <div style={{ fontSize: 15 }}><Row bold label="GRAND TOTAL" value={`₹${money(inv.grandTotal)}`}/></div>
       {isBill(inv) && (received(inv).length ? received(inv) : [[`Paid (${inv.paymentStatus})`, inv.paidAmount]]).map(([m, a]) => <Row key={m} label={m} value={`₹${money(a)}`}/>)}
       {inv.isCreditNote && <Notes inv={inv} sign="₹"/>}
-      {isBill(inv) && inv.dueAmount > 0 && <Row bold label="Due" value={`₹${money(inv.dueAmount)}`}/>}
+      {isBill(inv) && inv.dueAmount > 0 && <Row bold label={dueBy(inv) ? `Due (${dueBy(inv)} tak)` : 'Due'} value={`₹${money(inv.dueAmount)}`}/>}
       <Irn inv={inv} size={130}/>
       {line}
       <div style={{ textAlign: 'center', fontSize: 10 }}>
@@ -133,7 +153,7 @@ const A4 = ({ inv, shop, theme, custom, copy }) => {
   const right = { ...cell, textAlign: 'right' };
   const head = { ...cell, background: accent, color: '#fff', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' };
   const place = inv.party?.state || shop.state;
-  const hsn = hsnSummary(inv.items);
+  const hsn = hsnSummary(inv.items), { items, freight } = paperLines(inv);
   return (
     <div style={{ color: '#000', background: '#fff', fontFamily: font, fontSize: 12, lineHeight: 1.4 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: `3px solid ${accent}`, paddingBottom: 10, gap: 20 }}>
@@ -149,6 +169,7 @@ const A4 = ({ inv, shop, theme, custom, copy }) => {
           {copy && <div style={{ fontSize: 10 }}>({copy})</div>}
           <div><b>No:</b> {billNo(inv)}</div>
           {inv.against && <div><b>Against bill:</b> {inv.against} ({new Date(inv.againstDate || inv.date).toLocaleDateString('en-IN')})</div>}
+          {inv.site && <div><b>Site:</b> {inv.site}</div>}
           {inv.vehicleNo && <div><b>Vehicle:</b> {inv.vehicleNo}</div>}
           <div><b>Date:</b> {new Date(inv.date).toLocaleDateString('en-IN')}</div>
           {!noTax(inv) && <><div><b>Place of supply:</b> {place}{stateCode(place) && ` (${stateCode(place)})`}</div><div><b>Reverse charge:</b> No</div></>}
@@ -167,19 +188,20 @@ const A4 = ({ inv, shop, theme, custom, copy }) => {
           <th style={head}>Rate</th>{!noTax(inv) && <><th style={head}>Taxable</th><th style={head}>GST</th></>}<th style={head}>Amount</th>
         </tr></thead>
         <tbody>
-          {(inv.items || []).map((i, n) => {
+          {items.map((i, n) => {
             const tax = (i.cgstAmt || 0) + (i.sgstAmt || 0) + (i.igstAmt || 0);
             const rate = hsnSummary([i])[0].rate;
             return (
               <tr key={i.id} style={{ breakInside: 'avoid' }}>
                 <td style={{ ...cell, textAlign: 'center' }}>{n + 1}</td><td style={cell}>{i.product?.name}{batchLine(i) && <div style={{ fontSize: 10, color: '#475569' }}>{batchLine(i)}</div>}</td>
                 <td style={{ ...cell, textAlign: 'center' }}>{i.product?.hsnCode || '-'}</td>
-                <td style={right}>{i.quantity} {i.product?.unit || ''}</td><td style={right}>{money(i.rate)}</td>
+                <td style={right}>{i.quantity} {unitOf(i)}</td><td style={right}>{money(i.rate)}</td>
                 {!noTax(inv) && <><td style={right}>{money(i.taxableAmt)}</td><td style={right}>{money(tax)}<br/><span style={{ fontSize: 10 }}>{rate}%</span></td></>}
                 <td style={{ ...right, fontWeight: 700 }}>{money(i.total)}</td>
               </tr>
             );
           })}
+          {freight && <tr style={{ breakInside: 'avoid' }}><td style={cell}/><td style={cell} colSpan={4}>{freight.name}{(inv.charges || []).length > 1 && <span style={{ fontSize: 10, color: '#475569' }}> ({inv.charges.map(c => `${c.name} ${money(c.amount)}`).join(', ')})</span>}</td>{!noTax(inv) && <><td style={right}>{money(freight.taxable)}</td><td style={right}>{money(freight.tax)}</td></>}<td style={{ ...right, fontWeight: 700 }}>{money(freight.total)}</td></tr>}
         </tbody>
       </table>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 24, marginTop: 10, breakInside: 'avoid' }}>
@@ -187,7 +209,7 @@ const A4 = ({ inv, shop, theme, custom, copy }) => {
           <div><b>Amount in words:</b><br/>{amountInWords(inv.grandTotal)}</div>
         </div>
         <div style={{ width: 240 }}>
-          {beforeTax(inv) > 0 && <><Row label="Subtotal" value={money(inv.grossTaxable)}/><Row label="Discount" value={`- ${money(beforeTax(inv))}`}/></>}
+          {beforeTax(inv) > 0 && <><Row label={freight ? 'Maal + bhada' : 'Subtotal'} value={money(inv.grossTaxable + (inv.chargeTotal || 0))}/><Row label="Discount" value={`- ${money(beforeTax(inv))}`}/></>}
           {!noTax(inv) && <><Row label="Taxable value" value={money(inv.totalTaxable)}/>
           {inter ? <Row label="IGST" value={money(inv.totalIgst)}/> : <><Row label="CGST" value={money(inv.totalCgst)}/><Row label={stateTax(shop.state)} value={money(inv.totalSgst)}/></>}</>}
           {inv.discount > 0 && !beforeTax(inv) && <Row label="Discount" value={`- ${money(inv.discount)}`}/>}
@@ -195,7 +217,7 @@ const A4 = ({ inv, shop, theme, custom, copy }) => {
           <div style={{ borderTop: `2px solid ${accent}`, marginTop: 4, paddingTop: 4, fontSize: 16 }}><Row bold label="Total" value={`₹${money(inv.grandTotal)}`}/></div>
           {isBill(inv) && (received(inv).length ? received(inv) : [['Paid', inv.paidAmount]]).map(([m, a]) => <Row key={m} label={m} value={money(a)}/>)}
           {inv.isCreditNote && <Notes inv={inv}/>}
-          {isBill(inv) && inv.dueAmount > 0 && <Row bold label="Balance due" value={money(inv.dueAmount)}/>}
+          {isBill(inv) && inv.dueAmount > 0 && <Row bold label={dueBy(inv) ? `Balance due (${dueBy(inv)} tak)` : 'Balance due'} value={money(inv.dueAmount)}/>}
         </div>
       </div>
       <Irn inv={inv} size={120}/>

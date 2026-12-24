@@ -25,6 +25,10 @@
 
 Security: `xlsx` badla (`@e965/xlsx` 0.20.3, SheetJS ka doosre ne publish kiya hua version), maintenance OTP server par.
 
+## Hardware dukaan ke liye (24 Dec 2026)
+
+Box + piece do unit, bhada/loading/cutting, site aur gaadi number, brand par chhoot, udhaar limit aur tareekh, brand ka rate ek saath badalna, hardware HSN sujhav. Poora: [HARDWARE.md](HARDWARE.md).
+
 ## Seemayein
 
 - GST filing aur IRN **seedha** nahi hota, GSP ka paid account chahiye. App JSON deti hai, portal par upload karein, IRN wapas daalein.

@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get,
 import { Party } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { dealInclude, fairRate } from '../common/units.js';
 import { isValidGstin, stateOfGstin, taxRate } from '../common/gst.js';
 import { n, r2, r3, sum } from '../common/num.js';
 import { newPassword } from '../common/secrets.js';
@@ -14,7 +15,7 @@ import { BillingService, invoiceInclude, invoiceView, mobile, optText } from './
 import { CouponService } from './coupon.service.js';
 import { LoyaltyService, loyaltyView, TIERS, tierOf } from './loyalty.service.js';
 
-const customer = z.object({ mobile, name: z.string().trim().min(1).max(120), email: optText(), firmName: optText(), gstin: optText(15), state: optText(60), address: optText(300) });
+const customer = z.object({ mobile, name: z.string().trim().min(1).max(120), email: optText(), firmName: optText(), gstin: optText(15), state: optText(60), address: optText(300), creditLimit: z.coerce.number().min(0).max(1e10).nullish(), creditDays: z.coerce.number().int().min(0).max(365).nullish() });
 const couponIn = z.object({
   code: z.string().trim().min(3).max(30).transform(s => s.toUpperCase()), description: optText(300), discountType: z.enum(['PERCENTAGE', 'FLAT']).default('PERCENTAGE'), discountValue: z.coerce.number().positive(),
   minOrderValue: z.coerce.number().min(0).default(0), maxDiscountAmount: z.coerce.number().positive().nullish(), validFrom: optText(), validUntil: z.string().min(8), usageLimit: z.coerce.number().int().positive().nullish(),
@@ -40,31 +41,33 @@ export class CustomersController {
   // ── Customers of the shop ──
   @Get('customers/admin/all') @Perm('canViewCustomers')
   async all(@MeParam() me: Me) {
-    const [parties, totals] = await Promise.all([
+    const [parties, totals, over] = await Promise.all([
       this.db.party.findMany({ where: { adminId: me.shopId }, orderBy: { createdAt: 'desc' } }),
       this.db.invoice.groupBy({ by: ['partyId'], where: { adminId: me.shopId }, _count: true, _sum: { grandTotal: true, returnedAmount: true, dueAmount: true }, _max: { date: true } }),
+      this.db.invoice.groupBy({ by: ['partyId'], where: { adminId: me.shopId, dueAmount: { gt: 0 }, dueDate: { lt: new Date() } }, _sum: { dueAmount: true } }),
     ]);
     const t = new Map(totals.map(x => [x.partyId, x]));
     return parties.map(({ userId, ...p }) => {
       const x = t.get(p.id);
-      return { ...p, linkedAt: p.createdAt, hasLogin: !!userId, totalOrders: x?._count ?? 0, totalSpent: r2(n(x?._sum.grandTotal) - n(x?._sum.returnedAmount)), totalDue: n(x?._sum.dueAmount), lastPurchase: x?._max.date ?? null };
+      return { ...p, linkedAt: p.createdAt, hasLogin: !!userId, totalOrders: x?._count ?? 0, totalSpent: r2(n(x?._sum.grandTotal) - n(x?._sum.returnedAmount)), totalDue: n(x?._sum.dueAmount), overdue: n(over.find(o => o.partyId === p.id)?._sum.dueAmount), lastPurchase: x?._max.date ?? null };
     });
   }
 
-  private clean(b: Partial<z.infer<typeof customer>>) {
+  private clean(me: Me, b: Partial<z.infer<typeof customer>>, old?: Party) {
+    // The one who gives udhaar must not be able to raise its limit
+    if (me.role !== 'ADMIN' && ['creditLimit', 'creditDays'].some(k => k in b && n((b as any)[k]) !== n((old as any)?.[k]))) throw new ForbiddenException('Udhaar ki limit sirf malik badal sakta hai');
     const gstin = b.gstin?.toUpperCase();
     if (gstin && !isValidGstin(gstin)) throw new BadRequestException('GSTIN galat hai');
-    return { ...b, ...(gstin && { gstin, state: stateOfGstin(gstin) }) };
+    return { ...b, ...('creditLimit' in b && { creditLimit: b.creditLimit || null }), ...('creditDays' in b && { creditDays: b.creditDays || null }), ...(gstin && { gstin, state: stateOfGstin(gstin) }) };
   }
   @Post('customers/admin/add') @Perm('canViewCustomers')
   async add(@MeParam() me: Me, @Body(new Zod(customer)) b: z.infer<typeof customer>) {
     if (await this.db.party.findUnique({ where: { adminId_mobile: { adminId: me.shopId, mobile: b.mobile } } })) throw new BadRequestException('Is mobile ka customer pehle se hai');
-    return this.db.party.create({ data: { ...this.clean(b), mobile: b.mobile, name: b.name, adminId: me.shopId } });
+    return this.db.party.create({ data: { ...this.clean(me, b), mobile: b.mobile, name: b.name, adminId: me.shopId } });
   }
   @Put('customers/admin/:id') @Perm('canViewCustomers')
   async edit(@MeParam() me: Me, @Param('id') id: string, @Body(new ZodPatch(customer.partial())) b: Partial<z.infer<typeof customer>>) {
-    await this.party(me, id);
-    return this.db.party.update({ where: { id }, data: this.clean(b) });
+    return this.db.party.update({ where: { id }, data: this.clean(me, b, await this.party(me, id)) });
   }
 
   /** Lets a customer into the online shop. The password is shown once; an existing login keeps its own. */
@@ -107,12 +110,28 @@ export class CustomersController {
 
   @Get('customers/search') @Perm('canBill', 'canViewCustomers')
   async search(@MeParam() me: Me, @Query('mobile') m = '') {
-    const p = await this.db.party.findUnique({ where: { adminId_mobile: { adminId: me.shopId, mobile: m } }, include: { rates: true } });
+    const p = await this.db.party.findUnique({ where: { adminId_mobile: { adminId: me.shopId, mobile: m } }, include: dealInclude });
     if (!p) return null;
     const due = await this.db.invoice.aggregate({ where: { partyId: p.id }, _sum: { dueAmount: true } });
-    const { userId: _u, adminId: _a, rates, ...rest } = p;
+    const { userId: _u, adminId: _a, rates, brandDiscounts, ...rest } = p;
     const bookings = await this.db.booking.findMany({ where: { partyId: p.id, status: 'ACTIVE', expiryDate: { gt: new Date() } }, include: { product: { select: { name: true, unit: true } } } });
-    return { ...rest, totalDue: n(due._sum.dueAmount), rates: Object.fromEntries(rates.map(r => [r.productId, r.rate])), bookings: bookings.map(b => ({ id: b.id, productId: b.productId, productName: b.product.name, quantity: b.quantity, bookedPrice: b.bookedPrice, advanceAmount: b.advanceAmount })) };
+    return { ...rest, totalDue: n(due._sum.dueAmount), rates: Object.fromEntries(rates.map(r => [r.productId, r.rate])), brandDiscounts: brandDiscounts.map(d => ({ brand: d.brand, percent: d.percent })), bookings: bookings.map(b => ({ id: b.id, productId: b.productId, productName: b.product.name, quantity: b.quantity, bookedPrice: b.bookedPrice, advanceAmount: b.advanceAmount })) };
+  }
+
+  // ── Brand wise discount for a contractor or dealer ──
+  @Get('brand-discounts/:partyId') @Perm('canViewCustomers', 'canBill')
+  async brandList(@MeParam() me: Me, @Param('partyId') partyId: string) {
+    await this.party(me, partyId);
+    return this.db.partyBrandDiscount.findMany({ where: { partyId }, select: { brand: true, percent: true }, orderBy: { brand: 'asc' } });
+  }
+  @Put('brand-discounts/:partyId') @Roles('ADMIN')
+  async setBrand(@MeParam() me: Me, @Param('partyId') partyId: string, @Body(new Zod(z.object({ brand: z.string().trim().min(1).max(100), percent: z.coerce.number().min(0).max(90) }))) b: { brand: string; percent: number }) {
+    await this.party(me, partyId);
+    const old = await this.db.partyBrandDiscount.findFirst({ where: { partyId, brand: { equals: b.brand, mode: 'insensitive' } } });
+    if (!b.percent) { if (old) await this.db.partyBrandDiscount.delete({ where: { id: old.id } }); return { message: `${b.brand} ki chhoot hata di` }; }
+    if (old) await this.db.partyBrandDiscount.update({ where: { id: old.id }, data: { percent: b.percent } });
+    else await this.db.partyBrandDiscount.create({ data: { adminId: me.shopId, partyId, ...b } });
+    return { message: `${b.brand}: ${b.percent}% chhoot` };
   }
 
   // ── Party wise rates ──
@@ -229,7 +248,7 @@ export class CustomersController {
   @Post('customer-orders') @Roles('CUSTOMER')
   async order(@MeParam() me: Me, @Body(new Zod(orderIn)) b: z.infer<typeof orderIn>) {
     const party = await this.myParty(me, b.adminId);
-    const rates = new Map((await this.db.partyRate.findMany({ where: { partyId: party.id } })).map(r => [r.productId, n(r.rate)]));
+    const deal = await this.db.party.findUniqueOrThrow({ where: { id: party.id }, include: dealInclude });
     const shop = await this.db.user.findUniqueOrThrow({ where: { id: b.adminId } });
     const products = new Map((await this.db.product.findMany({ where: { adminId: b.adminId, isActive: true, id: { in: b.items.map(i => i.productId) } } })).map(p => [p.id, p]));
     // Prices always come from the shop, not from the phone
@@ -237,7 +256,7 @@ export class CustomersController {
       const p = products.get(i.productId);
       if (!p) throw new BadRequestException('Koi product ab dukaan me nahi hai. Cart dobara banayein.');
       if (n(p.stock) < i.qty) throw new BadRequestException(`${p.name}: sirf ${n(p.stock)} bacha hai`);
-      return { productId: p.id, name: p.name, qty: r3(i.qty), rate: rates.get(p.id) ?? n(p.basePrice), gstRate: taxRate(shop, n(p.gstRate)), unit: p.unit };
+      return { productId: p.id, name: p.name, qty: r3(i.qty), rate: fairRate(p, 1, deal), gstRate: taxRate(shop, n(p.gstRate)), unit: p.unit };
     });
     const full = r2(sum(items, i => i.rate * i.qty * (1 + i.gstRate / 100)));
     const { row, discount } = await this.db.atomic(async tx => {
@@ -269,7 +288,7 @@ export class CustomersController {
     const owner: Me = { ...me, role: 'ADMIN' };   // the shop's own prices, already fixed on the order
     const { invoice } = await this.billing.create(owner, {
       clientId: `order_${o.id}`, customerMobile: o.party.mobile, customerName: o.party.name, customerGstin: o.party.gstin ?? undefined, customerFirmName: o.party.firmName ?? undefined, customerState: o.party.state ?? undefined, customerEmail: o.party.email ?? undefined, customerAddress: o.party.address ?? undefined,
-      items: (o.items as any[]).map(i => ({ productId: i.productId, quantity: i.qty, rate: i.rate })), discount: n(o.discount), paymentMode: 'UPI',
+      items: (o.items as any[]).map(i => ({ productId: i.productId, quantity: i.qty, rate: i.rate })), charges: [], discount: n(o.discount), paymentMode: 'UPI',
       payments: paid > 0 ? [{ mode: o.gatewayPaid ? 'RAZORPAY' : 'UPI', amount: paid, referenceNo: o.transactionId ?? undefined }] : [],
     });
     await this.db.customerOrder.update({ where: { id }, data: { status: 'APPROVED', invoiceId: invoice.id } });

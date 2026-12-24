@@ -1,7 +1,8 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { gstMode, isValidGstin, sameState, stateOfGstin } from '../common/gst.js';
-import { n, r2, r3, sum } from '../common/num.js';
+import { n, r2, r3, r4, sum } from '../common/num.js';
+import { unitOf } from '../common/units.js';
 import { istDate, istStart } from '../common/time.js';
 import { Feature, Me, MeParam, Perm, Roles, Zod } from '../core/http.js';
 import { NotifyService } from '../core/notify.service.js';
@@ -14,9 +15,9 @@ const num = z.coerce.number().min(0).max(1e10);
 const supplier = z.object({ name: z.string().trim().min(1).max(120), mobile: z.string().trim().min(6).max(15), email: text(), gstin: text(15), state: text(60) });
 const purchase = z.object({
   invoiceNumber: z.string().trim().min(1, 'Bill number zaroori hai').max(60), supplierId: z.string().min(1, 'Supplier chunein'), date: text(40), paidAmount: num.default(0), paymentMode: text(20), orderListIds: z.array(z.string()).max(1000).optional(),
-  locationId: text(), storeId: text(), updatePrice: z.boolean().default(true),
+  locationId: text(), storeId: text(), charges: num.default(0), updatePrice: z.boolean().default(true),
   items: z.array(z.object({
-    productId: z.string(), quantity: z.coerce.number().positive().max(1e8), rate: num, gstRate: num.max(100).default(0), batchNo: text(60), expiryDate: text(20), locationId: text(), mrp: num.optional(), newSalePrice: num.optional(),
+    productId: z.string(), quantity: z.coerce.number().positive().max(1e8), unit: text(20), rate: num, gstRate: num.max(100).default(0), batchNo: text(60), expiryDate: text(20), locationId: text(), mrp: num.optional(), newSalePrice: num.optional(),
     serials: z.array(z.string().trim().min(1).max(60)).max(5000).optional(),
   })).min(1, 'Item daalein').max(500),
 });
@@ -91,7 +92,7 @@ export class PurchasesController {
   // ── Purchase bills ──
   @Get('purchases') @Perm('canManagePurchases')
   async list(@MeParam() me: Me, @Query('limit') limit?: string) {
-    const rows = await this.db.purchase.findMany({ where: { adminId: me.shopId }, include: { supplier: true, items: { include: { product: { select: { id: true, name: true, unit: true, trackSerial: true } } } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: Math.min(Number(limit) || 1000, 1000) });
+    const rows = await this.db.purchase.findMany({ where: { adminId: me.shopId }, include: { supplier: true, items: { include: { product: { select: { id: true, name: true, unit: true, trackSerial: true, altUnit: true, altFactor: true } } } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: Math.min(Number(limit) || 1000, 1000) });
     const place = new Map((await this.db.stockBatch.findMany({ where: { id: { in: rows.flatMap(p => p.items.flatMap(i => i.stockBatchId ?? [])) } }, select: { id: true, location: { select: { id: true, name: true } } } })).map(b => [b.id, b.location]));
     return rows.map(p => ({ ...p, dueAmount: r2(n(p.totalAmount) - n(p.paidAmount)), items: p.items.map(i => ({ ...i, locationId: place.get(i.stockBatchId ?? '')?.id, locationName: place.get(i.stockBatchId ?? '')?.name, total: r2(n(i.rate) * n(i.quantity) * (1 + n(i.gstRate) / 100)) })) }));
   }
@@ -100,7 +101,9 @@ export class PurchasesController {
   private async receive(tx: Tx, me: Me, b: PurchaseInput, id?: string) {
     const s = await this.supplier(me, b.supplierId, tx);
     const inter = !sameState(me.shop.state, s.state);
-    const items = b.items.map(i => ({ ...i, rate: r2(i.rate), taxable: r2(i.rate * i.quantity) }));
+    const goods = sum(b.items, i => r2(i.rate) * i.quantity), up = goods > 0 ? 1 + b.charges / goods : 1;
+    if (b.charges > 0 && !(goods > 0)) throw new BadRequestException('Bhade ke saath maal ka rate bhi daalein');
+    const items = b.items.map(i => ({ ...i, rate: r2(i.rate), taxable: r2(r2(i.rate) * i.quantity * up) }));
     const tax = (r: number) => sum(items, i => i.taxable * i.gstRate / 100) * r;
     const taxableAmount = r2(sum(items, i => i.taxable)), igst = inter ? r2(tax(1)) : 0, cgst = inter ? 0 : r2(tax(0.5)), sgst = cgst;
     const totalAmount = r2(taxableAmount + igst + cgst + sgst);
@@ -110,20 +113,20 @@ export class PurchasesController {
     if (date && istDate(date) > istDate()) throw new BadRequestException('Aage ki date ka bill nahi ban sakta');
     if (await tx.purchase.findFirst({ where: { adminId: me.shopId, supplierId: s.id, invoiceNumber: { equals: b.invoiceNumber, mode: 'insensitive' }, ...(id && { id: { not: id } }) } })) throw new ConflictException('Is supplier ka ye bill number pehle se darj hai');
     const noCredit = gstMode(me.shop) !== 'REGULAR';   // no input credit: the GST paid is part of what the goods cost
-    const head = { invoiceNumber: b.invoiceNumber, supplierId: s.id, ...(date && { date }), taxableAmount, cgst, sgst, igst, totalAmount, paidAmount: b.paidAmount };
+    const head = { invoiceNumber: b.invoiceNumber, supplierId: s.id, ...(date && { date }), charges: r2(b.charges), taxableAmount, cgst, sgst, igst, totalAmount, paidAmount: b.paidAmount };
     const p = id ? await tx.purchase.update({ where: { id }, data: head }) : await tx.purchase.create({ data: { ...head, adminId: me.shopId } });
     const products = await this.stock.lock(tx, me.shopId, items.map(i => i.productId));
     for (const i of items) {
-      const prod = products.get(i.productId)!;
+      const prod = products.get(i.productId)!, { unit, factor } = unitOf(prod, i.unit), each = r4(i.rate / factor);
       if (i.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(i.expiryDate)) throw new BadRequestException(`${prod.name}: expiry date galat hai`);
       if (i.serials?.length && i.serials.length !== i.quantity) throw new BadRequestException(`${prod.name}: ${i.quantity} serial number chahiye, ${i.serials.length} mile`);
-      const batch = await this.stock.put(tx, prod, i.quantity, { type: 'PURCHASE_INWARD', userId: me.id, referenceNo: b.invoiceNumber, locationId: i.locationId ?? b.locationId, storeId: b.storeId, batchNo: i.batchNo, expiryDate: i.expiryDate, cost: noCredit ? r2(i.rate * (1 + i.gstRate / 100)) : i.rate, mrp: i.mrp });
-      await tx.purchaseItem.create({ data: { purchaseId: p.id, productId: i.productId, quantity: r3(i.quantity), rate: i.rate, gstRate: i.gstRate, batchNo: i.batchNo, expiryDate: batch.expiryDate, mrp: i.mrp, stockBatchId: batch.id, serials: i.serials ?? [] } });
+      const batch = await this.stock.put(tx, prod, i.quantity * factor, { type: 'PURCHASE_INWARD', userId: me.id, referenceNo: b.invoiceNumber, locationId: i.locationId ?? b.locationId, storeId: b.storeId, batchNo: i.batchNo, expiryDate: i.expiryDate, cost: r4(i.rate * up / factor * (noCredit ? 1 + i.gstRate / 100 : 1)), mrp: i.mrp });
+      await tx.purchaseItem.create({ data: { purchaseId: p.id, productId: i.productId, quantity: r3(i.quantity), unit, factor, rate: i.rate, gstRate: i.gstRate, batchNo: i.batchNo, expiryDate: batch.expiryDate, mrp: i.mrp, stockBatchId: batch.id, serials: i.serials ?? [] } });
       if (i.serials?.length) {
         const { count } = await tx.serialNumber.createMany({ data: [...new Set(i.serials)].map(serial => ({ adminId: me.shopId, productId: i.productId, serial })), skipDuplicates: true });
         if (count !== i.serials.length) throw new BadRequestException(`${prod.name}: koi serial number pehle se darj hai`);
       }
-      if (b.updatePrice && i.rate > 0) await tx.product.update({ where: { id: i.productId }, data: { purchasePrice: i.rate, ...(i.newSalePrice && { basePrice: r2(i.newSalePrice) }) } });
+      if (b.updatePrice && i.rate > 0) await tx.product.update({ where: { id: i.productId }, data: { purchasePrice: each, ...(i.newSalePrice && { basePrice: r2(i.newSalePrice) }) } });
     }
     if (b.paidAmount > 0) await tx.supplierPayment.create({ data: { adminId: me.shopId, supplierId: s.id, purchaseId: p.id, amount: b.paidAmount, paymentMode: b.paymentMode || 'CASH', remarks: `Bill ${b.invoiceNumber}` } });
     if (b.orderListIds?.length) await tx.orderListItem.updateMany({ where: { id: { in: b.orderListIds }, adminId: me.shopId }, data: { status: 'COMPLETED' } });
@@ -139,8 +142,8 @@ export class PurchasesController {
     for (const i of p.items) {
       const prod = products.get(i.productId)!;
       const batch = i.stockBatchId && await tx.stockBatch.findUnique({ where: { id: i.stockBatchId } });
-      if (!batch || n(batch.quantity) < n(i.quantity)) throw new ConflictException(`${prod.name}: is bill ka maal bik chuka hai. Bill badalne ki jagah debit note banayein.`);
-      await this.stock.take(tx, prod, n(i.quantity), { type: 'PURCHASE_CANCEL', userId: me.id, referenceNo: p.invoiceNumber, reason: 'Purchase bill badla/hataya', batchId: batch.id, allowExpired: true });
+      if (!batch || n(batch.quantity) < r3(n(i.quantity) * n(i.factor))) throw new ConflictException(`${prod.name}: is bill ka maal bik chuka hai. Bill badalne ki jagah debit note banayein.`);
+      await this.stock.take(tx, prod, n(i.quantity) * n(i.factor), { type: 'PURCHASE_CANCEL', userId: me.id, referenceNo: p.invoiceNumber, reason: 'Purchase bill badla/hataya', batchId: batch.id, allowExpired: true });
       if (i.serials.length) {
         const { count } = await tx.serialNumber.deleteMany({ where: { adminId: me.shopId, serial: { in: i.serials }, status: 'IN_STOCK' } });
         if (count !== i.serials.length) throw new ConflictException(`${prod.name}: is bill ka serial number bik chuka hai`);
@@ -150,8 +153,8 @@ export class PurchasesController {
     await tx.purchaseItem.deleteMany({ where: { purchaseId: id } });
     // A wrong rate from this bill must not stay behind as the product's cost price
     for (const i of p.items) {
-      const prod = products.get(i.productId)!, last = n(prod.purchasePrice) === n(i.rate) && await tx.purchaseItem.findFirst({ where: { productId: i.productId, rate: { gt: 0 } }, orderBy: { purchase: { date: 'desc' } } });
-      if (last) await tx.product.update({ where: { id: i.productId }, data: { purchasePrice: last.rate } });
+      const prod = products.get(i.productId)!, last = n(prod.purchasePrice) === r4(n(i.rate) / n(i.factor)) && await tx.purchaseItem.findFirst({ where: { productId: i.productId, rate: { gt: 0 } }, orderBy: { purchase: { date: 'desc' } } });
+      if (last) await tx.product.update({ where: { id: i.productId }, data: { purchasePrice: r4(n(last.rate) / n(last.factor)) } });
     }
   }
 
@@ -186,7 +189,7 @@ export class PurchasesController {
         const fresh = await tx.purchaseItem.findUniqueOrThrow({ where: { id: i.id } });   // read after the product lock
         const left = r3(n(fresh.quantity) - n(fresh.returnedQty));
         if (w.qty > left) throw new BadRequestException(`${i.product.name}: sirf ${left} wapas ho sakta hai`);
-        await this.stock.take(tx, products.get(i.productId)!, w.qty, { type: 'RETURN_TO_SUPPLIER', userId: me.id, referenceNo: number, reason: b.reason, batchId: i.stockBatchId ?? undefined, allowExpired: true });
+        await this.stock.take(tx, products.get(i.productId)!, w.qty * n(i.factor), { type: 'RETURN_TO_SUPPLIER', userId: me.id, referenceNo: number, reason: b.reason, batchId: i.stockBatchId ?? undefined, allowExpired: true });
         if (i.serials.length) {
           if (w.serials?.length !== w.qty || w.serials.some(s => !i.serials.includes(s))) throw new BadRequestException(`${i.product.name}: ${w.qty} serial number chunein`);
           const { count } = await tx.serialNumber.deleteMany({ where: { adminId: me.shopId, serial: { in: w.serials }, status: 'IN_STOCK' } });
@@ -194,7 +197,7 @@ export class PurchasesController {
         }
         await tx.purchaseItem.update({ where: { id: i.id }, data: { returnedQty: { increment: w.qty } } });
         const taxable = r2(n(i.rate) * w.qty);
-        items.push({ itemId: i.id, productId: i.productId, name: i.product.name, hsnCode: i.product.hsnCode, unit: i.product.unit, quantity: w.qty, rate: n(i.rate), gstRate: n(i.gstRate), taxable, tax: r2(taxable * n(i.gstRate) / 100) });
+        items.push({ itemId: i.id, productId: i.productId, name: i.product.name, hsnCode: i.product.hsnCode, unit: i.unit ?? i.product.unit, quantity: w.qty, rate: n(i.rate), gstRate: n(i.gstRate), taxable, tax: r2(taxable * n(i.gstRate) / 100) });
       }
       const taxable = r2(sum(items, i => i.taxable)), tax = r2(sum(items, i => i.tax)), inter = n(p.igst) > 0;
       const cgst = inter ? 0 : r2(tax / 2);

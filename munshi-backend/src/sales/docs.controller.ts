@@ -4,14 +4,16 @@ import { z } from 'zod';
 import { sameState, taxRate } from '../common/gst.js';
 import { n, r2 } from '../common/num.js';
 import { priceBill } from '../common/pricing.js';
+import { dealInclude, fairRate, unitOf } from '../common/units.js';
 import { addDays } from '../common/time.js';
 import { can, Me, MeParam, Perm, Zod } from '../core/http.js';
 import { PrismaService, Tx } from '../core/prisma.service.js';
 import { nextNumber } from '../core/series.js';
 import { Alloc, StockService } from '../stock/stock.service.js';
-import { BillingService, billItem, buyer, optText, shopView } from './billing.service.js';
+import { BillingService, billItem, buyer, chargeList, optText, shopView } from './billing.service.js';
 
 const docInput = buyer.extend({
+  charges: chargeList, site: optText(120),
   clientId: optText(80), items: z.array(billItem).min(1).max(500), discount: z.coerce.number().min(0).default(0), validDays: z.coerce.number().int().min(1).max(365).default(15),
   storeId: optText(), vehicleNo: optText(20), notes: optText(500),
 });
@@ -42,22 +44,22 @@ export class DocsController {
       const number = await nextNumber(tx, me.shop, kind);
       await this.billing.saveParty(tx, me.shopId, b, state, gstin);
       const products = await this.stock.lock(tx, me.shopId, b.items.map(i => i.productId));
-      const party = await tx.party.findUniqueOrThrow({ where: { adminId_mobile: { adminId: me.shopId, mobile: b.customerMobile } }, include: { rates: true } });
+      const party = await tx.party.findUniqueOrThrow({ where: { adminId_mobile: { adminId: me.shopId, mobile: b.customerMobile } }, include: dealInclude });
       const lines = b.items.map(i => {
-        const p = products.get(i.productId)!, fair = n(party.rates.find(r => r.productId === p.id)?.rate ?? p.basePrice), rate = r2(i.rate ?? fair);
+        const p = products.get(i.productId)!, { unit, factor } = unitOf(p, i.unit), fair = fairRate(p, factor, party), rate = r2(i.rate ?? fair);
         if (Math.abs(rate - fair) > 0.004 && !can(me, 'canEditRate')) throw new BadRequestException(`${p.name}: rate badalne ki permission nahi hai`);
-        return { productId: p.id, name: p.name, hsnCode: p.hsnCode, unit: p.unit, quantity: i.quantity, rate, gstRate: taxRate(me.shop, n(p.gstRate)) };
+        return { productId: p.id, name: p.name, hsnCode: p.hsnCode, unit, factor, quantity: i.quantity, rate, gstRate: taxRate(me.shop, n(p.gstRate)) };
       });
       if (b.discount > 0 && !can(me, 'canGiveDiscount')) throw new BadRequestException('Discount dene ki permission nahi hai');
       const config = await tx.shopConfig.findUnique({ where: { adminId: me.shopId } });
-      const { items, ...totals } = priceBill(lines, { interState: !sameState(me.shop.state, state), discount: b.discount, roundOff: config?.roundOff ?? true });
+      const { items, ...totals } = priceBill(lines, { interState: !sameState(me.shop.state, state), discount: b.discount, charges: b.charges.reduce((s, c) => s + c.amount, 0), roundOff: config?.roundOff ?? true });
       const allocations: { productId: string; allocs: Alloc[] }[] = [];
       if (kind === 'DC') {
-        for (const i of b.items) allocations.push({ productId: i.productId, allocs: await this.stock.take(tx, products.get(i.productId)!, i.quantity, { type: 'CHALLAN_OUT', userId: me.id, referenceNo: number, storeId: b.storeId, batchId: i.batchId }) });
+        for (const [k, i] of b.items.entries()) allocations.push({ productId: i.productId, allocs: await this.stock.take(tx, products.get(i.productId)!, i.quantity * lines[k].factor, { type: 'CHALLAN_OUT', userId: me.id, referenceNo: number, storeId: b.storeId, batchId: i.batchId }) });
       }
       return tx.salesDoc.create({
         data: {
-          adminId: me.shopId, kind, number, clientId: b.clientId, validUntil: kind === 'QT' ? addDays(new Date(), b.validDays) : null, items: items as any, totals, allocations: allocations as any,
+          adminId: me.shopId, kind, number, clientId: b.clientId, validUntil: kind === 'QT' ? addDays(new Date(), b.validDays) : null, items: items as any, totals: { ...totals, charges: b.charges.filter(c => c.amount > 0), site: b.site }, allocations: allocations as any,
           customer: { customerMobile: b.customerMobile, customerName: b.customerName, customerEmail: b.customerEmail, customerFirmName: b.customerFirmName, customerGstin: gstin, customerState: state, customerAddress: b.customerAddress },
           storeId: b.storeId, vehicleNo: b.vehicleNo?.toUpperCase(), notes: b.notes, createdById: me.id,
         },

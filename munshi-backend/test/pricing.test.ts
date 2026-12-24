@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { docTypeOf, ewayLimit, gstMode, isValidGstin, setOff, taxedOnMrp } from '../src/common/gst.js';
 import { r2 } from '../src/common/num.js';
-import { priceBill, returnShare } from '../src/common/pricing.js';
+import { priceBill, returnShare, withoutCharge } from '../src/common/pricing.js';
 import { financialYear, istMonth } from '../src/common/time.js';
 import { priceBill as screenPrice } from '../../munshi-frontend/src/utils/billMath.js';
 
@@ -42,11 +42,20 @@ describe('bill total', () => {
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let t = 0; t < 3000; t++) {
       const lines = Array.from({ length: 1 + Math.floor(rnd() * 6) }, () => line(r2(rnd() * 2000), Math.round(rnd() * 9000 + 1) / 1000, [0, 0.25, 3, 5, 18, 40][Math.floor(rnd() * 6)]));
-      const o = { discount: rnd() > 0.5 ? r2(rnd() * 300) : 0, interState: rnd() > 0.5, roundOff: rnd() > 0.5 };
+      const o = { discount: rnd() > 0.5 ? r2(rnd() * 300) : 0, charges: rnd() > 0.5 ? r2(rnd() * 900) : 0, interState: rnd() > 0.5, roundOff: rnd() > 0.5 };
       const b = priceBill(lines, o);
       expect(r2(b.totalTaxable + b.totalCgst + b.totalSgst + b.totalIgst + b.roundOff)).toBe(b.grandTotal);
       expect(screenPrice(lines, o)).toEqual(b);
     }
+  });
+  it('freight is taxed like the goods it carries', () => {
+    // 1000 at 18% + 500 at 5%, freight 150: 100 goes with the first, 50 with the second
+    const b = priceBill([line(100, 10, 18), line(50, 10, 5)], { interState: false, charges: 150 });
+    expect(b.items.map(i => [i.taxableAmt, i.chargeAmt, i.cgstAmt])).toEqual([[1100, 100, 99], [550, 50, 13.75]]);
+    expect(b).toMatchObject({ grossTaxable: 1500, chargeTotal: 150, totalTaxable: 1650, grandTotal: 1875.5 });
+    const x = b.items[0], back = returnShare(withoutCharge({ quantity: 10, taxableAmt: x.taxableAmt, cgstAmt: x.cgstAmt, sgstAmt: x.sgstAmt, igstAmt: 0 }, x.chargeAmt), 0, 10);
+    expect(back.total).toBe(1180);
+    expect(priceBill([line(0, 1, 18)], { interState: false, charges: 50 })).toMatchObject({ chargeTotal: 0, grandTotal: 0 });
   });
   it('returns in parts give back exactly what was charged', () => {
     const i = { quantity: 7, taxableAmt: 100, cgstAmt: 9.01, sgstAmt: 9.01, igstAmt: 0 };
