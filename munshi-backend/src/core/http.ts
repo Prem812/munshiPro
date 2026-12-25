@@ -97,7 +97,7 @@ export class ZodPatch extends Zod {
   }
 }
 
-const plain = (v: any): any => {
+export const plain = (v: any): any => {
   if (v === null || typeof v !== 'object' || v instanceof Date || Buffer.isBuffer(v)) return v;
   if (Prisma.Decimal.isDecimal(v)) return Number(v);
   if (Array.isArray(v)) return v.map(plain);
@@ -159,6 +159,11 @@ export class Errors implements ExceptionFilter {
       if (e.code === 'P2002') return res.status(409).json({ statusCode: 409, message: 'Ye pehle se maujood hai (duplicate)' });
       if (e.code === 'P2025') return res.status(404).json({ statusCode: 404, message: 'Record nahi mila' });
       if (e.code === 'P2003') return res.status(409).json({ statusCode: 409, message: 'Ye kahin use ho raha hai, isliye nahi hat sakta' });
+    }
+    // A rule in the database stopped it (docs/DATABASE.md). Nothing was saved; the log says which rule.
+    if (/Code: `23(001|503|514)`/.test(e?.message ?? '')) {
+      this.log.error(`${req.method} ${req.path}: ${e.message}`);
+      return res.status(409).json({ statusCode: 409, message: 'Hisaab ya record ka mel nahi baitha, isliye kuch save nahi hua. Page refresh karke dobara karein.' });
     }
     if (e?.type === 'entity.too.large') return res.status(413).json({ statusCode: 413, message: 'Data bahut bada hai' });
     if (e?.type === 'entity.parse.failed') return res.status(400).json({ statusCode: 400, message: 'Galat JSON' });

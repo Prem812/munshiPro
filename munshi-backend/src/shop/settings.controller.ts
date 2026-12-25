@@ -1,10 +1,10 @@
-import { BadRequestException, Body, Controller, Get, Header, Put, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Logger, Put, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { gstMode, isValidGstin, stateCode, stateOfGstin } from '../common/gst.js';
 import { encrypt, MASK } from '../common/secrets.js';
 import { istDate } from '../common/time.js';
-import { AnyIp, Me, MeParam, Roles, Zod } from '../core/http.js';
+import { AnyIp, Me, MeParam, plain, Roles, Zod } from '../core/http.js';
 import { PrismaService } from '../core/prisma.service.js';
 
 const SECRET = ['smtpPassword', 'geminiApiKey', 'whatsappKey', 'razorpayKeySecret', 'gstApiKey'] as const;
@@ -69,16 +69,32 @@ export class SettingsController {
   @Get('settings/check-ip') @Roles('ADMIN', 'EMPLOYEE') @AnyIp()
   check(@MeParam() me: Me) { return { ip: me.ip, blocked: me.shop.allowedIps.length > 0 && !me.shop.allowedIps.includes(me.ip) }; }
 
-  /** Everything this shop has entered, in one file it can keep. Keys and passwords are left out. */
-  @Get('backup/export') @Roles('ADMIN') @Header('content-type', 'application/json')
-  async backup(@MeParam() me: Me, @Res({ passthrough: true }) res: Response) {
-    const w = { where: { adminId: me.id } }, d = this.db;
-    const [customers, rates, brandDiscounts, stores, locations, products, batches, serials, movements, invoices, creditNotes, documents, suppliers, purchases, supplierPayments, debitNotes, expenses, coupons, orders, bookings, employees, orderList, transfers] = await Promise.all([
-      d.party.findMany(w), d.partyRate.findMany(w), d.partyBrandDiscount.findMany(w), d.store.findMany(w), d.location.findMany(w), d.product.findMany(w), d.stockBatch.findMany(w), d.serialNumber.findMany(w), d.stockMovement.findMany(w),
-      d.invoice.findMany({ ...w, include: { items: true, payments: true } }), d.creditNote.findMany(w), d.salesDoc.findMany(w), d.supplier.findMany(w), d.purchase.findMany({ ...w, include: { items: true } }), d.supplierPayment.findMany(w), d.debitNote.findMany(w),
-      d.expense.findMany(w), d.coupon.findMany(w), d.customerOrder.findMany(w), d.booking.findMany(w), d.employee.findMany({ ...w, include: { attendance: true, salaries: true, user: { select: { name: true, mobile: true } } } }), d.orderListItem.findMany(w), d.storeTransfer.findMany(w),
-    ]);
+  /** Everything this shop has entered, in one file it can keep. Keys and passwords are left out. Written out piece by piece: a big shop's file must not fill the server's memory. */
+  @Get('backup/export') @Roles('ADMIN')
+  async backup(@MeParam() me: Me, @Res() res: Response) {
+    const d = this.db, lines = { items: true };
+    const tables: [string, any, object?][] = [
+      ['customers', d.party], ['rates', d.partyRate], ['brandDiscounts', d.partyBrandDiscount], ['stores', d.store], ['locations', d.location], ['products', d.product], ['batches', d.stockBatch], ['serials', d.serialNumber], ['movements', d.stockMovement],
+      ['invoices', d.invoice, { ...lines, payments: true }], ['creditNotes', d.creditNote], ['documents', d.salesDoc], ['suppliers', d.supplier], ['purchases', d.purchase, lines], ['supplierPayments', d.supplierPayment], ['debitNotes', d.debitNote],
+      ['expenses', d.expense], ['coupons', d.coupon], ['orders', d.customerOrder], ['bookings', d.booking], ['employees', d.employee, { attendance: true, salaries: true, user: { select: { name: true, mobile: true } } }], ['orderList', d.orderListItem], ['transfers', d.storeTransfer],
+    ];
+    const write = async (text: string) => { if (res.destroyed) throw new Error('download band ho gaya'); if (!res.write(text)) await new Promise<void>(ok => { const go = () => { res.off('drain', go); res.off('close', go); ok(); }; res.on('drain', go); res.on('close', go); }); };
+    res.setHeader('content-type', 'application/json; charset=utf-8');
     res.setHeader('content-disposition', `attachment; filename="munshipro-backup-${istDate()}.json"`);
-    return { app: 'munshiPro', version: 1, exportedAt: new Date(), shop: { firmName: me.shop.firmName, gstin: me.shop.gstin, state: me.shop.state, mobile: me.shop.mobile }, customers, rates, brandDiscounts, stores, locations, products, batches, serials, movements, invoices, creditNotes, documents, suppliers, purchases, supplierPayments, debitNotes, expenses, coupons, orders, bookings, employees, orderList, transfers };
+    try {
+      const head = { app: 'munshiPro', version: 1, exportedAt: new Date(), shop: { firmName: me.shop.firmName, gstin: me.shop.gstin, state: me.shop.state, mobile: me.shop.mobile } };
+      await write(JSON.stringify(head).slice(0, -1));
+      for (const [name, table, include] of tables) {
+        await write(`,"${name}":[`);
+        for (let after = '', first = true; ;) {
+          const rows: { id: string }[] = await table.findMany({ where: { adminId: me.id, id: { gt: after } }, orderBy: { id: 'asc' }, take: 500, ...(include && { include }) });
+          if (rows.length) await write((first ? '' : ',') + JSON.stringify(plain(rows)).slice(1, -1));
+          if (rows.length < 500) break;
+          after = rows.at(-1)!.id; first = false;
+        }
+        await write(']');
+      }
+      res.end('}');
+    } catch (e) { new Logger('Backup').warn(`Export adhoora: ${(e as Error).message}`); if (res.headersSent) res.destroy(); else throw e; }   // a cut-off download, never a file that only looks complete
   }
 }

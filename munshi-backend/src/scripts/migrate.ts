@@ -7,6 +7,7 @@ import pg from 'pg';
 
 const dir = path.resolve(import.meta.dirname, '../../prisma/migrations');
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+db.on('notice', n => { if (n.severity === 'WARNING') console.warn(n.message); });   // old rows that break a new rule
 await db.connect();
 try {
   await db.query('SELECT pg_advisory_lock(72707369)');   // two servers starting together: one migrates, the other waits

@@ -13,6 +13,7 @@
     "build:live": "npm ci --include=dev && npm run build && npm run build:web",
     "start": "node dist/main.js",
     "db:migrate": "node dist/scripts/migrate.js",
+    "db:check": "node dist/scripts/check.js",
     "db:seed": "node dist/scripts/seed.js",
     "db:diff": "node scripts/make-migration.mjs",
     "test": "vitest run"

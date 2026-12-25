@@ -1,6 +1,7 @@
 // Runs the built server against a real, empty PostgreSQL database:
 //   TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/munshi_test npm test
 // The database is WIPED. Without TEST_DATABASE_URL this file is skipped.
+import { CHECKS } from '../dist/common/checks.js';
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -326,7 +327,7 @@ describe.skipIf(!DB)('server', () => {
       await ok(C, 'POST', '/invoices', bill([{ productId: p.id, quantity: 10 }], { customerMobile: '9822222222', customerState: 'Gujarat' })); const { invoice: b2b } = await ok(C, 'POST', '/invoices', bill([{ productId: p.id, quantity: 1 }, { productId: t.id, quantity: 1 }], { customerMobile: '9833333333', customerGstin: '27AAPFU0939F1ZV' }));
       const g3 = await ok(C, 'GET', '/gst-return/gstr3b'); expect(g3.interStateUnregistered).toEqual([{ state: 'Gujarat', code: '24', taxable: 1000, igst: 50 }]); expect(g3.payable.cash.total).toBeCloseTo(g3.totalTax, 2);
       const g1 = await ok(C, 'GET', '/gst-return/gstr1'); expect(g1.issues.find((x: any) => x.text.includes('HSN code nahi')).items).toEqual(['Cloth']); expect(g1.issues.find((x: any) => x.text.includes('31D')).items).toEqual(['Cigarette']);
-      await sql.query(`UPDATE "Invoice" SET date = now() - interval '3 years' WHERE id = $1`, [b2b.id]);
+      await sql.query(`BEGIN; SET LOCAL session_replication_role = replica; UPDATE "Invoice" SET date = now() - interval '3 years' WHERE id = '${b2b.id}'; COMMIT`);   // the database lets nobody re-date a bill
       const before = (await ok(C, 'GET', '/gst-return/gstr3b')).totalTax, r = await ok(C, 'POST', `/invoices/${b2b.id}/return`, { items: [{ itemId: b2b.items[0].id, qty: 1 }] }); expect(r.message).toContain('purana'); expect(r.creditNote.gstAdjust).toBe(false); expect((await ok(C, 'GET', '/gst-return/gstr3b')).totalTax).toBe(before);
     });
 
@@ -505,14 +506,48 @@ describe.skipIf(!DB)('server', () => {
     });
   });
 
+  describe('the database itself says no, even to a bug or a person with SQL', () => {
+    const refuse = async (query: string, args: unknown[], rule: RegExp) => { const e: any = await sql.query(query, args).then(() => null, x => x); expect(e, query).not.toBeNull(); expect(`${e.constraint ?? ''} ${e.message}`).toMatch(rule); };
+    const one = async (query: string, ...args: unknown[]) => (await sql.query(query, args)).rows[0];
+    let a: string, b: string, inv: any, mine: any, theirs: any;
+    beforeAll(async () => {
+      a = (await one(`SELECT id FROM "User" WHERE mobile = '9111111111'`)).id; b = (await one(`SELECT "adminId" id FROM "Product" WHERE "adminId" <> $1 LIMIT 1`, a)).id;
+      inv = await one(`SELECT * FROM "Invoice" WHERE "adminId" = $1 AND "grandTotal" > 100 LIMIT 1`, a);
+      mine = await one(`SELECT * FROM "Product" WHERE "adminId" = $1 AND stock > 0 LIMIT 1`, a); theirs = await one(`SELECT * FROM "Product" WHERE "adminId" = $1 LIMIT 1`, b);
+      expect([inv, mine, theirs].every(Boolean)).toBe(true);
+    });
+    it('one shop can never point to another shop', async () => {
+      const party = await one(`SELECT id FROM "Party" WHERE "adminId" = $1 LIMIT 1`, a), loc = await one(`SELECT id FROM "Location" WHERE "adminId" = $1 LIMIT 1`, a);
+      await refuse(`INSERT INTO "PartyRate" (id, "adminId", "partyId", "productId", rate, "updatedAt") VALUES ('x', $1, $2, $3, 1, now())`, [a, party.id, theirs.id], /PartyRate_productId_same_shop/);
+      await refuse(`INSERT INTO "StockBatch" (id, "adminId", "productId", "locationId") VALUES ('x', $1, $2, $3)`, [b, theirs.id, loc.id], /StockBatch_locationId_same_shop/);
+      await refuse(`UPDATE "InvoiceItem" SET "productId" = $2 WHERE "invoiceId" = $1`, [inv.id, theirs.id], /another shop|badla/);
+      await refuse(`INSERT INTO "InvoiceItem" (id, "invoiceId", "productId", name, unit, "gstRate", quantity, rate, "taxableAmt", "cgstAmt", "sgstAmt", "igstAmt", total) VALUES ('x', $1, $2, 'x', 'PCS', 0, 1, 1, 1, 0, 0, 0, 1)`, [inv.id, theirs.id], /another shop/);
+      await refuse(`INSERT INTO "Expense" (id, "adminId", title, amount, date) VALUES ('x', 'koi-nahi', 'x', 1, now())`, [], /Expense_shop_fk/);
+    });
+    it('wrong arithmetic is not stored', async () => {
+      await refuse(`UPDATE "Product" SET stock = -1 WHERE id = $1`, [mine.id], /stock_not_negative/);
+      await refuse(`UPDATE "Invoice" SET "dueAmount" = "dueAmount" + 1 WHERE id = $1`, [inv.id], /due_adds_up/);
+      await refuse(`UPDATE "Invoice" SET "paidAmount" = 0 WHERE id = $1 AND "paidAmount" > 0`, [(await one(`SELECT id FROM "Invoice" WHERE "paidAmount" > 0 LIMIT 1`)).id], /due_adds_up/);
+      await refuse(`UPDATE "StockMovement" SET direction = 'UP' WHERE "productId" = $1`, [mine.id], /badla/);
+      await refuse(`UPDATE "Product" SET "altUnit" = 'BOX', "altFactor" = 0 WHERE id = $1`, [mine.id], /two_units_ok/);
+    });
+    it('issued bills and history cannot be changed or removed', async () => {
+      await refuse(`UPDATE "Invoice" SET "grandTotal" = "grandTotal" - 100, "dueAmount" = "dueAmount" - 100, "roundOff" = "roundOff" - 100 WHERE id = $1`, [inv.id], /badla/);
+      await refuse(`UPDATE "Invoice" SET "invoiceNumber" = 'X-1' WHERE id = $1`, [inv.id], /badla/);
+      await refuse(`DELETE FROM "Invoice" WHERE id = $1`, [inv.id], /hataya/); await refuse(`DELETE FROM "AuditLog"`, [], /hataya/); await refuse(`UPDATE "CreditNote" SET total = 0`, [], /badla/);
+      await sql.query(`UPDATE "Invoice" SET "eWayBillNo" = 'E1' WHERE id = $1`, [inv.id]);   // what may change still can
+    });
+    it('the shop file has every table, whole, and only this shop', async () => {
+      const f = await ok(A, 'GET', '/backup/export'), n = async (t: string) => Number((await one(`SELECT count(*) n FROM "${t}" WHERE "adminId" = $1`, a)).n);
+      expect(Object.keys(f)).toHaveLength(27);
+      for (const [k, t] of [['invoices', 'Invoice'], ['movements', 'StockMovement'], ['products', 'Product'], ['customers', 'Party'], ['purchases', 'Purchase'], ['documents', 'SalesDoc']]) { expect(f[k], k).toHaveLength(await n(t)); expect(f[k].every((x: any) => x.adminId === a)).toBe(true); }
+      const i = f.invoices.find((x: any) => x.id === inv.id); expect(i.grandTotal).toBe(Number(inv.grandTotal)); expect(i.items.length).toBeGreaterThan(0); expect(JSON.stringify(f)).not.toMatch(/passwordHash|razorpayKeySecret/);
+    });
+  });
+
   it('books are consistent after everything above', async () => {
     const q = async (s: string) => (await sql.query(s)).rows;
-    expect(await q(`SELECT p.name FROM "Product" p LEFT JOIN (SELECT "productId", SUM(quantity) q FROM "StockBatch" GROUP BY 1) b ON b."productId" = p.id WHERE p.stock <> COALESCE(b.q, 0)`)).toEqual([]);
-    expect(await q(`SELECT p.name FROM "Product" p LEFT JOIN (SELECT "productId", SUM(CASE direction WHEN 'IN' THEN qty ELSE -qty END) q FROM "StockMovement" GROUP BY 1) m ON m."productId" = p.id WHERE p.stock <> COALESCE(m.q, 0)`)).toEqual([]);
-    expect(await q(`SELECT 1 FROM "StockBatch" WHERE quantity < 0`)).toEqual([]);
-    expect(await q(`SELECT "invoiceNumber" FROM "Invoice" WHERE "dueAmount" <> "grandTotal" - "returnedAmount" - "paidAmount" + "refundedAmount" OR "dueAmount" < 0`)).toEqual([]);
-    expect(await q(`SELECT i."invoiceNumber" FROM "Invoice" i JOIN (SELECT "invoiceId", SUM(amount) a FROM "InvoicePayment" GROUP BY 1) p ON p."invoiceId" = i.id WHERE p.a <> i."paidAmount" - i."refundedAmount"`)).toEqual([]);
-    expect(await q(`SELECT i."invoiceNumber" FROM "Invoice" i JOIN (SELECT "invoiceId", SUM(total) t FROM "InvoiceItem" GROUP BY 1) x ON x."invoiceId" = i.id WHERE x.t + i."roundOff" <> i."grandTotal"`)).toEqual([]);
+    for (const [name, query] of CHECKS) expect(await q(query), name).toEqual([]);
     expect(JSON.stringify(await q('SELECT "newValue" FROM "AuditLog"'))).not.toMatch(/owner1234|worker1234|"shh"/);
   });
 });

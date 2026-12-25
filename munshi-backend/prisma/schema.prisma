@@ -2,6 +2,8 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// Rules that Prisma cannot write (CHECKs, "same shop" foreign keys, triggers) are in
+// migrations/*_database_rules/migration.sql and explained in docs/DATABASE.md.
 datasource db {
   provider = "postgresql"
 }
@@ -77,6 +79,7 @@ model Session {
   revokedAt DateTime?
 
   @@index([userId])
+  @@index([expiresAt])
 }
 
 /// Per shop settings. Keys and passwords are stored encrypted (see common/secrets.ts).
@@ -137,6 +140,7 @@ model Party {
 
   @@unique([adminId, mobile])
   @@index([userId])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
 }
 
 /// "15% off on all Asian Paints" for a contractor. Follows the price list by itself.
@@ -164,6 +168,7 @@ model PartyRate {
 
   @@unique([partyId, productId])
   @@index([adminId])
+  @@index([productId])
 }
 
 // ───────────── Stock ─────────────
@@ -181,6 +186,7 @@ model Store {
   locations Location[]
 
   @@unique([adminId, name])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
 }
 
 model Location {
@@ -194,6 +200,8 @@ model Location {
   batches     StockBatch[]
 
   @@unique([adminId, storeId, name])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
+  @@index([storeId])
 }
 
 model Product {
@@ -240,6 +248,7 @@ model Product {
   @@unique([adminId, barcode])
   @@index([adminId, isActive, name])
   @@index([adminId, variantGroup])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
 }
 
 model StockBatch {
@@ -313,7 +322,7 @@ model SerialNumber {
   productId     String
   product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   serial        String
-  status        String   @default("IN_STOCK") // IN_STOCK | SOLD
+  status        String   @default("IN_STOCK") // IN_STOCK | SOLD | SCRAPPED
   invoiceItemId String?
   soldAt        DateTime?
   createdAt     DateTime @default(now())
@@ -338,6 +347,7 @@ model StoreTransfer {
   updatedAt   DateTime @updatedAt
 
   @@index([adminId, createdAt])
+  @@index([productId])
 }
 
 model OrderListItem {
@@ -354,6 +364,7 @@ model OrderListItem {
   updatedAt     DateTime @updatedAt
 
   @@index([adminId, status])
+  @@index([productId])
 }
 
 model Supplier {
@@ -369,7 +380,7 @@ model Supplier {
   payments  SupplierPayment[]
   notes     DebitNote[]
 
-  @@index([adminId])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
 }
 
 model Purchase {
@@ -393,6 +404,8 @@ model Purchase {
 
   @@unique([adminId, supplierId, invoiceNumber])
   @@index([adminId, date])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
+  @@index([supplierId])
 }
 
 model PurchaseItem {
@@ -412,6 +425,9 @@ model PurchaseItem {
   mrp         Decimal?  @db.Decimal(14, 2)
   stockBatchId String?
   serials     String[]  @default([])
+
+  @@index([purchaseId])
+  @@index([productId])
 }
 
 model SupplierPayment {
@@ -426,6 +442,8 @@ model SupplierPayment {
   createdAt   DateTime @default(now())
 
   @@index([supplierId])
+  @@index([purchaseId])
+  @@index([adminId, createdAt])
 }
 
 /// Goods returned to a supplier
@@ -447,6 +465,9 @@ model DebitNote {
   total      Decimal  @db.Decimal(14, 2)
 
   @@unique([adminId, number])
+  @@index([purchaseId])
+  @@index([supplierId])
+  @@index([adminId, date])
 }
 
 // ───────────── Sales ─────────────
@@ -512,6 +533,7 @@ model Invoice {
   @@index([adminId, date])
   @@index([partyId])
   @@index([adminId, dueAmount])
+  @@unique([adminId, id]) // target of the "same shop" foreign keys, see docs/DATABASE.md
 }
 
 model InvoiceItem {
@@ -589,6 +611,7 @@ model CreditNote {
   @@unique([adminId, number])
   @@unique([adminId, clientId])
   @@index([adminId, date])
+  @@index([invoiceId])
 }
 
 /// Quotation (kind QT) and delivery challan (kind DC) share one shape
@@ -703,6 +726,7 @@ model CustomerOrder {
   updatedAt     DateTime @updatedAt
 
   @@index([adminId, status])
+  @@index([partyId])
 }
 
 model Booking {
@@ -723,6 +747,8 @@ model Booking {
   createdAt     DateTime @default(now())
 
   @@index([adminId, status])
+  @@index([partyId])
+  @@index([productId])
 }
 
 // ───────────── Office ─────────────
@@ -810,6 +836,7 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@index([adminId, isRead])
+  @@index([adminId, createdAt])
 }
 
 model AuditLog {
